@@ -181,6 +181,8 @@ def _load_nf(root: str, name: str, cap: int | None, seed: int, drop_ports: bool 
     res = Reservoir(cap, seed)
     for _member, ch in _iter_csv_chunks(_path(root, DATASETS[name][0])):
         cols = {c.lower(): c for c in ch.columns}
+        if "attack" not in cols and "label" not in cols:
+            continue  # e.g. NetFlow_v2_Features.csv, the schema/description sidecar in each NF zip
         if "attack" in cols:
             lbl = ch[cols["attack"]].astype(str).str.strip()
         else:

@@ -49,6 +49,9 @@ def make(root, n=600, seed=0):
         d["Attack"] = rng.choice(atk, n); d["Label"] = (d["Attack"] != atk[0]).astype(int)
         with zipfile.ZipFile(os.path.join(root, zn), "w") as z:
             z.writestr(zn.replace(".zip", ".csv"), d.to_csv(index=False))
+            # Real NF zips also ship this schema sidecar (no Label/Attack); the loader must skip it.
+            sidecar = pd.DataFrame({"Feature": ["L4_SRC_PORT", "IN_BYTES"], "Description": ["port", "bytes"]})
+            z.writestr("NetFlow_v2_Features.csv", sidecar.to_csv(index=False))
 
 if __name__ == "__main__":
     make(sys.argv[1] if len(sys.argv) > 1 else "/tmp/ids_fake")
