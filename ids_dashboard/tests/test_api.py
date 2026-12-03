@@ -171,11 +171,11 @@ def test_ingest_and_recent(client: TestClient, mock_model_id: str):
     assert client.get("/api/ingest/recent").json()["stored"] == 0
 
 
-def test_incidents_grouping(client: TestClient, monkeypatch):
+def test_incidents_grouping(client: TestClient, mock_model_id: str, monkeypatch):
     from backend import app as backend_app
 
     assert client.post("/api/ingest/clear").status_code == 200
-    b = next(iter(backend_app.reg.bundles.values()))
+    b = backend_app.reg.get(mock_model_id)
 
     def fake_predict(df):
         return ["DoS attacks-Slowloris"] * len(df), [0.97] * len(df)
