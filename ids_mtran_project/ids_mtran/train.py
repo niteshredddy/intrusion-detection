@@ -155,6 +155,7 @@ def run(a) -> dict:
     best, best_state, bad, hist = -1.0, None, 0, []
     t_train = time.time()
     for ep in range(1, a.epochs + 1):
+        t_ep = time.time()
         model.train(); run_loss, n = 0.0, 0
         for xb, yb in tl:
             xb, yb = xb.to(device), yb.to(device)
@@ -166,8 +167,9 @@ def run(a) -> dict:
         yv, pv, vloss = predict(model, vl, device, val_crit)
         vf1 = precision_recall_fscore_support(yv, pv, average="macro", zero_division=0)[2]
         hist.append(dict(epoch=ep, train_loss=run_loss / n, val_loss=vloss, val_macro_f1=vf1,
-                         val_acc=accuracy_score(yv, pv)))
-        print(f"  ep {ep:3d} train {run_loss / n:.4f} val {vloss:.4f} acc {hist[-1]['val_acc']:.4f} macroF1 {vf1:.4f}")
+                         val_acc=accuracy_score(yv, pv), epoch_sec=time.time() - t_ep))
+        print(f"  ep {ep:3d} train {run_loss / n:.4f} val {vloss:.4f} acc {hist[-1]['val_acc']:.4f} "
+              f"macroF1 {vf1:.4f} ({hist[-1]['epoch_sec']:.0f}s)")
         if vf1 > best + 1e-5:
             best, best_state, bad = vf1, copy.deepcopy(model.state_dict()), 0
         else:
