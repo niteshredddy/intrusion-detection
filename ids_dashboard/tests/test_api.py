@@ -130,3 +130,43 @@ def test_demo_stream(client: TestClient, mock_model_id: str):
         assert events[0]["model"] == mock_model_id
         assert "pred" in events[1]
         assert "conf" in events[1]
+
+
+def test_ingest_and_recent(client: TestClient, mock_model_id: str):
+    assert client.post("/api/ingest/clear").status_code == 200
+
+    flows = [
+        {
+            "IPV4_SRC_ADDR": "172.28.0.50",
+            "IPV4_DST_ADDR": "172.28.0.10",
+            "L4_SRC_PORT": 50000 + i,
+            "L4_DST_PORT": 8080,
+            "PROTOCOL": 6,
+            "IN_BYTES": 120,
+            "IN_PKTS": 2,
+            "OUT_BYTES": 0,
+            "OUT_PKTS": 0,
+            "ts": 1700000000.0 + i,
+        }
+        for i in range(4)
+    ]
+    r = client.post("/api/ingest", json={"model": mock_model_id, "flows": flows})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["model"] == mock_model_id
+    assert body["n"] == 4
+    assert body["stored_total"] == 4
+    assert len(body["detections"]) == 4
+    assert body["detections"][0]["src_ip"] == "172.28.0.50"
+
+    recent = client.get("/api/ingest/recent?limit=10").json()
+    assert recent["total_seen"] == 4
+    assert recent["stored"] == 4
+    assert len(recent["items"]) == 4
+
+    empty = client.post("/api/ingest", json={"flows": []})
+    assert empty.status_code == 400
+
+    assert client.post("/api/ingest/clear").status_code == 200
+    assert client.get("/api/ingest/recent").json()["stored"] == 0
+

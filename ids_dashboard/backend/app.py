@@ -5,7 +5,9 @@ import asyncio
 import json
 import math
 import random
+import threading
 import time
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +24,48 @@ app = FastAPI(title="IDS-MTran Dashboard API")
 reg = Registry()
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
 ALLOWED_FILES = {"confusion_matrix.png", "loss_curve.png"}
+MAX_INGEST_STORE = 20000
+_ingest_lock = threading.Lock()
+_ingest_events: deque[dict] = deque(maxlen=MAX_INGEST_STORE)
+_ingest_seq = 0
+
+
+def _default_ingest_bundle():
+    """Prefer a trained NF-CSE-CIC-IDS2018 (or NF) model, else the first available bundle."""
+    bundles = list(reg.bundles.values())
+    if not bundles:
+        raise HTTPException(503, "no models loaded")
+    bundles.sort(
+        key=lambda b: (
+            b.mock,
+            b.dataset != "nf_cse_cic_ids2018",
+            not b.dataset.startswith("nf_"),
+            b.model_name != "mtran",
+            b.id,
+        )
+    )
+    return bundles[0]
+
+
+def _pick_str(row: dict, keys: tuple[str, ...], default: str = "") -> str:
+    for k in keys:
+        v = row.get(k)
+        if v is not None and str(v).strip() != "":
+            return str(v).strip()
+    return default
+
+
+def _pick_ts(row: dict, fallback: float) -> float:
+    for k in ("ts", "timestamp", "FLOW_START_TS"):
+        v = row.get(k)
+        if v is not None:
+            try:
+                val = float(v)
+                if math.isfinite(val) and val > 0:
+                    return val
+            except (TypeError, ValueError):
+                pass
+    return fallback
 
 
 def bundle_or_404(mid: str):
@@ -191,6 +235,90 @@ async def demo_stream(request: Request, model: str, rate: float = 4.0, attack_sh
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+class IngestRequest(BaseModel):
+    model: str | None = None
+    flows: list[dict]
+
+
+@app.post("/api/ingest")
+async def ingest_flows(body: IngestRequest):
+    global _ingest_seq
+    if not body.flows:
+        raise HTTPException(400, "flows list must not be empty")
+    if len(body.flows) > 10000:
+        raise HTTPException(400, "maximum 10,000 flows per ingest batch")
+    b = bundle_or_404(body.model) if body.model else _default_ingest_bundle()
+    df = pd.DataFrame(body.flows)
+    if not b.mock:
+        missing = [c for c in b.required_columns if c not in df.columns]
+        if missing:
+            raise HTTPException(400, f"missing {len(missing)} required flow field(s), e.g. {missing[:10]}")
+    labels, conf = await run_in_threadpool(b.predict, df)
+    now = time.time()
+    counts: dict[str, int] = {}
+    stored: list[dict] = []
+    with _ingest_lock:
+        for i, row in enumerate(body.flows):
+            pred = labels[i]
+            cval = float(conf[i])
+            counts[pred] = counts.get(pred, 0) + 1
+            _ingest_seq += 1
+            ev = {
+                "seq": _ingest_seq,
+                "ts": _pick_ts(row, now),
+                "model": b.id,
+                "mock": bool(b.mock),
+                "src_ip": _pick_str(row, ("IPV4_SRC_ADDR", "Source IP", "src_ip"), "unknown"),
+                "dst_ip": _pick_str(row, ("IPV4_DST_ADDR", "Destination IP", "dst_ip"), ""),
+                "src_port": row.get("L4_SRC_PORT", row.get("Source Port", row.get("src_port"))),
+                "dst_port": row.get("L4_DST_PORT", row.get("Destination Port", row.get("dst_port"))),
+                "protocol": row.get("PROTOCOL", row.get("Protocol", row.get("protocol"))),
+                "pred": pred,
+                "conf": cval,
+                "attack": not is_benign(pred),
+                "preview": preview(df.iloc[i]),
+            }
+            _ingest_events.append(ev)
+            stored.append(ev)
+        total_stored = len(_ingest_events)
+    n_att = sum(v for k, v in counts.items() if not is_benign(k))
+    return {
+        "model": b.id,
+        "mock": bool(b.mock),
+        "n": len(stored),
+        "counts": counts,
+        "attacks": n_att,
+        "attack_rate": n_att / max(len(stored), 1),
+        "stored_total": total_stored,
+        "detections": stored[-100:],
+    }
+
+
+@app.get("/api/ingest/recent")
+def ingest_recent(limit: int = 100):
+    limit = min(max(limit, 1), 1000)
+    with _ingest_lock:
+        items = list(_ingest_events)
+        total_seen = _ingest_seq
+    attacks = sum(1 for e in items if e["attack"])
+    return {
+        "total_seen": total_seen,
+        "stored": len(items),
+        "attacks": attacks,
+        "normal": len(items) - attacks,
+        "items": list(reversed(items[-limit:])),
+    }
+
+
+@app.post("/api/ingest/clear")
+def ingest_clear():
+    global _ingest_seq
+    with _ingest_lock:
+        _ingest_events.clear()
+        _ingest_seq = 0
+    return {"ok": True}
 
 
 app.mount("/", StaticFiles(directory=FRONTEND, html=True), name="frontend")
