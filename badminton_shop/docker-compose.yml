@@ -37,6 +37,21 @@ services:
       - ./captured_flows:/captures
     restart: unless-stopped
 
+  attacker:
+    build:
+      context: ./lab_attacks
+      dockerfile: Dockerfile
+    container_name: badminton_attacker
+    profiles: ["attack"]
+    networks:
+      lab_net:
+        ipv4_address: 172.28.0.50
+    depends_on:
+      shop:
+        condition: service_healthy
+    cap_add:
+      - NET_RAW
+
 networks:
   lab_net:
     name: badminton_lab_net
