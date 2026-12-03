@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IDS-MTran · Network Threat Monitor</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">⛨</span><div><h1>IDS-MTran</h1><small>Multi-scale Transformer · Network Threat Monitor</small></div></div>
+  <div class="hdr-right">
+    <label for="modelSel">Model</label>
+    <select id="modelSel"></select>
+    <span id="modelInfo" class="pill"></span>
+  </div>
+</header>
+<div id="mockBanner" class="banner hidden">MOCK MODE — no trained models found in <code>models/</code>. Predictions are fake and only demonstrate the UI.</div>
+
+<nav>
+  <button class="tab active" data-tab="live">Live Demo</button>
+  <button class="tab" data-tab="analyze">Analyze CSV</button>
+  <button class="tab" data-tab="results">Model Results</button>
+</nav>
+
+<main>
+<!-- ============ LIVE ============ -->
+<section id="tab-live" class="tabpane">
+  <div class="controls card">
+    <button id="btnStart" class="btn primary">▶ Start</button>
+    <button id="btnReset" class="btn">Reset</button>
+    <button id="btnBurst" class="btn danger" title="Simulate an attack wave for 10 seconds">⚡ Attack burst</button>
+    <div class="slider"><label>Traffic rate <b id="rateVal">5</b>/s</label><input id="rate" type="range" min="1" max="30" value="5"></div>
+    <div class="slider"><label>Attack share <b id="shareVal">25</b>%</label><input id="share" type="range" min="0" max="100" value="25"></div>
+  </div>
+  <div id="liveMsg" class="notice hidden"></div>
+
+  <div id="status" class="status ok"><span class="dot"></span><div><div id="statusTitle">IDLE</div><small id="statusSub">Press Start to replay traffic from the test set</small></div></div>
+
+  <div class="kpis">
+    <div class="kpi"><small>Processed</small><b id="kProc">0</b></div>
+    <div class="kpi"><small>Normal</small><b id="kNorm" class="g">0</b></div>
+    <div class="kpi"><small>Threats detected</small><b id="kThr" class="r">0</b></div>
+    <div class="kpi"><small>Live accuracy <span class="hint" title="Prediction vs the known label of each replayed row">ⓘ</span></small><b id="kAcc">–</b></div>
+    <div class="kpi"><small>Avg confidence</small><b id="kConf">–</b></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card"><h3>Threats by type</h3><div class="chartbox"><canvas id="chType"></canvas></div></div>
+    <div class="card"><h3>Threat rate (last 60 s)</h3><div class="chartbox"><canvas id="chLine"></canvas></div></div>
+  </div>
+
+  <div class="card">
+    <h3>Live traffic feed</h3>
+    <div class="tablewrap"><table id="feed"><thead><tr><th>Time</th><th>Flow</th><th>Detected as</th><th>Confidence</th><th>Ground truth</th><th></th></tr></thead><tbody></tbody></table></div>
+  </div>
+</section>
+
+<!-- ============ ANALYZE ============ -->
+<section id="tab-analyze" class="tabpane hidden">
+  <div class="card">
+    <h3>Analyze a traffic file</h3>
+    <p class="muted">Upload a CSV with the raw features of the selected model's dataset (NSL-KDD files without a header also work). Up to 50,000 rows are classified.</p>
+    <div class="controls flat">
+      <input id="file" type="file" accept=".csv,.txt">
+      <button id="btnAnalyze" class="btn primary">Analyze</button>
+      <button id="btnDl" class="btn hidden">Download results (CSV)</button>
+    </div>
+    <div id="anMsg" class="notice hidden"></div>
+  </div>
+  <div id="anOut" class="hidden">
+    <div class="kpis">
+      <div class="kpi"><small>Flows analyzed</small><b id="aN">0</b></div>
+      <div class="kpi"><small>Threats</small><b id="aT" class="r">0</b></div>
+      <div class="kpi"><small>Threat rate</small><b id="aR">0%</b></div>
+      <div class="kpi"><small>Avg confidence</small><b id="aC">–</b></div>
+      <div class="kpi"><small>Accuracy (if labelled)</small><b id="aA">–</b></div>
+    </div>
+    <div class="grid2">
+      <div class="card"><h3>Class distribution</h3><div class="chartbox"><canvas id="chAn"></canvas></div></div>
+      <div class="card"><h3>Flagged flows (first 200 threats)</h3><div class="tablewrap short"><table id="anTable"><thead><tr><th>#</th><th>Flow</th><th>Detected as</th><th>Confidence</th></tr></thead><tbody></tbody></table></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ RESULTS ============ -->
+<section id="tab-results" class="tabpane hidden">
+  <div id="resMock" class="notice hidden">Mock mode has no training results. Train a model and copy its run folder into <code>models/</code>.</div>
+  <div class="kpis" id="resKpis"></div>
+  <div class="card"><h3 id="cmpTitle">Model comparison</h3><div class="tablewrap"><table id="cmp"><thead><tr><th>Model</th><th>Accuracy</th><th>Precision</th><th>Recall</th><th>F1</th><th>FPS</th><th>Params</th></tr></thead><tbody></tbody></table></div></div>
+  <div class="grid2">
+    <div class="card"><h3>Confusion matrix</h3><img id="imgCm" class="resimg" alt="confusion matrix"></div>
+    <div class="card"><h3>Training loss</h3><img id="imgLoss" class="resimg" alt="loss curve"></div>
+  </div>
+  <div class="card"><h3>Per-class results</h3><div class="tablewrap"><table id="pcTable"><thead><tr><th>Class</th><th>Precision</th><th>Recall</th><th>F1</th><th>Support</th></tr></thead><tbody></tbody></table></div></div>
+</section>
+</main>
+<footer>Research prototype · based on Xi, Wang &amp; Wang, <i>Sci. Rep.</i> 14:23239 (2024). Trained on public benchmark datasets; not a production security product.</footer>
+<script src="app.js"></script>
+</body>
+</html>

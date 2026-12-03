@@ -1,0 +1,21 @@
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Datasets & large artifacts
+data/
+ids_mtran_project/data/
+ids_dashboard/models/*/
+!ids_dashboard/models/.gitkeep
+ids_dashboard/demo_data/*.csv
+*.pcap
+*.pcapng
+*.zip
+
+# OS / Editor
+.DS_Store
+Thumbs.db
