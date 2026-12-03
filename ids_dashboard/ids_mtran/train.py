@@ -22,7 +22,7 @@ import torch.nn.functional as F
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, precision_recall_fscore_support
 from torch.utils.data import DataLoader, TensorDataset
 
-from .data import ALL_NAMES, Preprocessor, encode_labels, load_raw, make_splits
+from .data import ALL_NAMES, Preprocessor, encode_labels, load_cached, make_splits
 from .model import MODEL_NAMES, build_model
 
 
@@ -123,9 +123,13 @@ def run(a) -> dict:
     tag = f"{a.dataset}__{a.task}__{a.model}__{a.split}" + (f"__hold-{a.holdout}" if a.holdout else "")
     out_dir = os.path.join(a.out, tag)
     os.makedirs(out_dir, exist_ok=True)
+    mp = os.path.join(out_dir, "metrics.json")
+    if os.path.exists(mp) and not a.force:                  # resume support: skip runs that already finished
+        print(f"[{tag}] already done - skipping (use --force to redo)")
+        return json.load(open(mp))["result"]
 
     cap = a.cap_per_class or None
-    df = load_raw(a.dataset, a.root, cap, a.seed, a.split, a.drop_ports)
+    df = load_cached(a.dataset, a.root, cap, a.seed, a.split, a.drop_ports, a.cache_dir)
     tr, va, te, classes, lab = make_splits(df, a.task, a.split, a.holdout, a.seed)
     pre = Preprocessor(patch_multiple=8, outlier=a.outlier).fit(tr)
     Xtr, Xva, Xte = (torch.from_numpy(pre.transform(d)) for d in (tr, va, te))
@@ -149,7 +153,9 @@ def run(a) -> dict:
     sl = DataLoader(TensorDataset(Xte, yte), batch_size=1024)
 
     best, best_state, bad, hist = -1.0, None, 0, []
+    t_train = time.time()
     for ep in range(1, a.epochs + 1):
+        t_ep = time.time()
         model.train(); run_loss, n = 0.0, 0
         for xb, yb in tl:
             xb, yb = xb.to(device), yb.to(device)
@@ -161,14 +167,17 @@ def run(a) -> dict:
         yv, pv, vloss = predict(model, vl, device, val_crit)
         vf1 = precision_recall_fscore_support(yv, pv, average="macro", zero_division=0)[2]
         hist.append(dict(epoch=ep, train_loss=run_loss / n, val_loss=vloss, val_macro_f1=vf1,
-                         val_acc=accuracy_score(yv, pv)))
-        print(f"  ep {ep:3d} train {run_loss / n:.4f} val {vloss:.4f} acc {hist[-1]['val_acc']:.4f} macroF1 {vf1:.4f}")
+                         val_acc=accuracy_score(yv, pv), epoch_sec=time.time() - t_ep))
+        print(f"  ep {ep:3d} train {run_loss / n:.4f} val {vloss:.4f} acc {hist[-1]['val_acc']:.4f} "
+              f"macroF1 {vf1:.4f} ({hist[-1]['epoch_sec']:.0f}s)")
         if vf1 > best + 1e-5:
             best, best_state, bad = vf1, copy.deepcopy(model.state_dict()), 0
         else:
             bad += 1
             if bad >= a.patience:
                 print(f"  early stop at epoch {ep}"); break
+        if a.max_minutes and (time.time() - t_train) / 60 > a.max_minutes:
+            print(f"  time cap ({a.max_minutes} min) reached after epoch {ep}"); break
 
     model.load_state_dict(best_state)
     yt, pt, _ = predict(model, sl, device)
@@ -235,6 +244,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--cpu", action="store_true")
     p.add_argument("--no_amp", action="store_true")
+    p.add_argument("--force", action="store_true", help="re-run even if metrics.json already exists")
+    p.add_argument("--cache_dir", default="./cache", help="where sampled datasets are cached (put it on Drive)")
+    p.add_argument("--max_minutes", type=float, default=0, help="stop training a run after this many minutes (0 = no cap)")
     return p
 
 

@@ -181,6 +181,8 @@ def _load_nf(root: str, name: str, cap: int | None, seed: int, drop_ports: bool 
     res = Reservoir(cap, seed)
     for _member, ch in _iter_csv_chunks(_path(root, DATASETS[name][0])):
         cols = {c.lower(): c for c in ch.columns}
+        if "attack" not in cols and "label" not in cols:
+            continue  # e.g. NetFlow_v2_Features.csv, the schema/description sidecar in each NF zip
         if "attack" in cols:
             lbl = ch[cols["attack"]].astype(str).str.strip()
         else:
@@ -213,6 +215,20 @@ def load_raw(name: str, root: str, cap: int | None = 20000, seed: int = 42,
     else:
         raise ValueError(f"unknown dataset {name}; choose from {ALL_NAMES}")
     df["__binary__"] = (~df["__label__"].str.lower().isin(BENIGN)).astype(int)
+    return df
+
+
+def load_cached(name: str, root: str, cap: int | None = 20000, seed: int = 42, split_mode: str = "paper",
+                drop_ports: bool = False, cache_dir: str | None = None) -> pd.DataFrame:
+    """load_raw() with an on-disk cache, so the big zips are scanned once, not once per run."""
+    if not cache_dir:
+        return load_raw(name, root, cap, seed, split_mode, drop_ports)
+    os.makedirs(cache_dir, exist_ok=True)
+    path = os.path.join(cache_dir, f"{name}__cap{cap or 0}__seed{seed}__{split_mode}__ports{int(drop_ports)}.pkl")
+    if os.path.exists(path):
+        return pd.read_pickle(path)
+    df = load_raw(name, root, cap, seed, split_mode, drop_ports)
+    df.to_pickle(path)
     return df
 
 
