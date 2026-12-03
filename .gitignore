@@ -15,6 +15,7 @@ ids_dashboard/demo_data/*.csv
 *.pcap
 *.pcapng
 *.zip
+badminton_shop/captured_flows/
 
 # OS / Editor
 .DS_Store

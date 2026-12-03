@@ -21,6 +21,22 @@ services:
       retries: 5
     restart: unless-stopped
 
+  capture:
+    build:
+      context: ../flow_capture
+      dockerfile: Dockerfile
+    container_name: badminton_capture
+    network_mode: "service:shop"
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    depends_on:
+      shop:
+        condition: service_healthy
+    volumes:
+      - ./captured_flows:/captures
+    restart: unless-stopped
+
 networks:
   lab_net:
     name: badminton_lab_net
