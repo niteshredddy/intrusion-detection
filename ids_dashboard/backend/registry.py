@@ -66,6 +66,8 @@ class Bundle:
         return list(self.pre.num_cols) + list(self.pre.cat_cols)
 
     def predict(self, df: pd.DataFrame) -> tuple[list[str], np.ndarray]:
+        if len(df) == 0:
+            return [], np.empty(0, dtype=np.float32)
         import torch
         self._ensure()
         X = torch.from_numpy(self.pre.transform(df))
@@ -103,6 +105,8 @@ class MockBundle:
         return ["protocol_type", "service", "src_bytes", "dst_bytes", "count"]
 
     def predict(self, df):
+        if len(df) == 0:
+            return [], np.empty(0, dtype=np.float32)
         rng = np.random.default_rng()
         n = len(df)
         pred = rng.choice(self.classes, n)

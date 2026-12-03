@@ -87,13 +87,14 @@
 <!-- ============ RESULTS ============ -->
 <section id="tab-results" class="tabpane hidden">
   <div id="resMock" class="notice hidden">Mock mode has no training results. Train a model and copy its run folder into <code>models/</code>.</div>
+  <div id="resMsg" class="notice hidden"></div>
   <div class="kpis" id="resKpis"></div>
   <div class="card"><h3 id="cmpTitle">Model comparison</h3><div class="tablewrap"><table id="cmp"><thead><tr><th>Model</th><th>Accuracy</th><th>Precision</th><th>Recall</th><th>F1</th><th>FPS</th><th>Params</th></tr></thead><tbody></tbody></table></div></div>
-  <div class="grid2">
-    <div class="card"><h3>Confusion matrix</h3><img id="imgCm" class="resimg" alt="confusion matrix"></div>
-    <div class="card"><h3>Training loss</h3><img id="imgLoss" class="resimg" alt="loss curve"></div>
+  <div id="resImgs" class="grid2">
+    <div id="cardCm" class="card"><h3>Confusion matrix</h3><img id="imgCm" class="resimg" alt="confusion matrix"></div>
+    <div id="cardLoss" class="card"><h3>Training loss</h3><img id="imgLoss" class="resimg" alt="loss curve"></div>
   </div>
-  <div class="card"><h3>Per-class results</h3><div class="tablewrap"><table id="pcTable"><thead><tr><th>Class</th><th>Precision</th><th>Recall</th><th>F1</th><th>Support</th></tr></thead><tbody></tbody></table></div></div>
+  <div id="cardPc" class="card"><h3>Per-class results</h3><div class="tablewrap"><table id="pcTable"><thead><tr><th>Class</th><th>Precision</th><th>Recall</th><th>F1</th><th>Support</th></tr></thead><tbody></tbody></table></div></div>
 </section>
 </main>
 <footer>Research prototype · based on Xi, Wang &amp; Wang, <i>Sci. Rep.</i> 14:23239 (2024). Trained on public benchmark datasets; not a production security product.</footer>

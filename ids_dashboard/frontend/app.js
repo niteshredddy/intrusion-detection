@@ -77,6 +77,7 @@ function start() {
 }
 function stop(keepLabel) {
   if (es) { es.close(); es = null; }
+  if (!keepLabel && burstTimer) { clearTimeout(burstTimer); burstTimer = null; }
   running = false;
   if (!keepLabel) $('#btnStart').textContent = '▶ Start';
 }
@@ -103,7 +104,8 @@ function addRow(ev) {
   tr.className = (ev.attack ? 'threat ' : '') + 'fresh';
   const t = new Date(ev.ts * 1000).toLocaleTimeString();
   const truth = ev.true == null ? '–' : (ev.detail && ev.detail !== ev.true ? `${esc(ev.true)} <small>(${esc(ev.detail)})</small>` : esc(ev.true));
-  tr.innerHTML = `<td>${t}</td><td><span class="flow" title="${flowText(ev.preview)}">${flowText(ev.preview)}</span></td><td>${badge(ev.pred)}</td><td>${confBar(ev.conf)}</td><td>${truth}</td><td>${ev.correct ? '<span class="ok-mark">✓</span>' : '<span class="bad-mark" title="mismatch with ground truth">✗</span>'}</td>`;
+  const mark = ev.true == null ? '–' : (ev.correct ? '<span class="ok-mark">✓</span>' : '<span class="bad-mark" title="mismatch with ground truth">✗</span>');
+  tr.innerHTML = `<td>${t}</td><td><span class="flow" title="${flowText(ev.preview)}">${flowText(ev.preview)}</span></td><td>${badge(ev.pred)}</td><td>${confBar(ev.conf)}</td><td>${truth}</td><td>${mark}</td>`;
   tb.prepend(tr);
   while (tb.rows.length > 14) tb.deleteRow(-1);
 }
@@ -157,34 +159,62 @@ function showAnalysis(j) {
   const ent = Object.entries(j.counts).sort((a, b) => b[1] - a[1]);
   if (charts.an) charts.an.destroy();
   if (typeof Chart !== 'undefined') charts.an = new Chart($('#chAn'), {type: 'bar', data: {labels: ent.map(e => e[0]), datasets: [{data: ent.map(e => e[1]), backgroundColor: ent.map(e => colorFor(e[0]))}]},
-    options: {maintainAspectRatio: false, plugins: {legend: {display: false}}, scales: {y: {type: 'logarithmic', min: 1}}}});
+    options: {maintainAspectRatio: false, plugins: {legend: {display: false}}, scales: {y: {type: 'logarithmic', min: 0.5}}}});
   const tb = $('#anTable tbody'); tb.innerHTML = '';
-  j.rows.filter(r => r.attack).slice(0, 200).forEach(r => {
-    tb.insertAdjacentHTML('beforeend', `<tr class="threat"><td>${r.i}</td><td><span class="flow">${flowText(r.preview)}</span></td><td>${badge(r.pred)}</td><td>${confBar(r.conf)}</td></tr>`);
-  });
+  const flagged = j.rows.filter(r => r.attack).slice(0, 200);
+  if (!flagged.length) {
+    tb.innerHTML = '<tr><td colspan="4" class="muted">No threats detected in the analyzed rows.</td></tr>';
+  } else {
+    flagged.forEach(r => {
+      tb.insertAdjacentHTML('beforeend', `<tr class="threat"><td>${r.i}</td><td><span class="flow">${flowText(r.preview)}</span></td><td>${badge(r.pred)}</td><td>${confBar(r.conf)}</td></tr>`);
+    });
+  }
   if (j.truncated) showMsg('#anMsg', 'Showing the first 5,000 rows in the table; counts above cover every analyzed row.');
 }
+const csvCell = v => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 $('#btnDl').onclick = () => {
-  const lines = ['row,prediction,confidence,is_attack,true_label'].concat(lastRows.map(r => [r.i, r.pred, r.conf.toFixed(4), r.attack, r.true ?? ''].join(',')));
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\n')], {type: 'text/csv'})); a.download = 'ids_predictions.csv'; a.click();
+  const lines = ['row,prediction,confidence,is_attack,true_label'].concat(lastRows.map(r => [r.i, r.pred, r.conf.toFixed(4), r.attack, r.true ?? ''].map(csvCell).join(',')));
+  const url = URL.createObjectURL(new Blob([lines.join('\n')], {type: 'text/csv'}));
+  const a = document.createElement('a'); a.href = url; a.download = 'ids_predictions.csv'; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
 /* ---------------- results ---------------- */
 async function loadResults() {
   if (!cur) return;
+  hideMsg('#resMsg');
   $('#resMock').classList.toggle('hidden', !cur.mock);
-  const [m, cmp] = await Promise.all([
-    fetch(`/api/models/${encodeURIComponent(cur.id)}/metrics`).then(r => r.json()),
-    fetch(`/api/compare?dataset=${cur.dataset}&task=${cur.task}&split=${cur.split}`).then(r => r.json())]);
-  const s = m.summary;
-  $('#resKpis').innerHTML = [['Accuracy', pct(s.accuracy, 2)], ['Precision', pct(s.precision, 2)], ['Recall', pct(s.recall, 2)], ['F1-score', pct(s.f1, 2)],
-    ['Inference speed', s.fps ? s.fps.toFixed(1) + ' FPS' : '–'], ['Parameters', fmt(s.params)]].map(([k, v]) => `<div class="kpi"><small>${k}</small><b>${v}</b></div>`).join('');
-  $('#cmpTitle').textContent = `Model comparison — ${cur.dataset}, ${cur.task}-class, ${cur.split} split`;
-  $('#cmp tbody').innerHTML = cmp.map(r => `<tr${r.id === cur.id ? ' style="background:#1f6feb22"' : ''}><td>${esc(r.model)}</td><td>${pct(r.accuracy, 2)}</td><td>${pct(r.precision, 2)}</td><td>${pct(r.recall, 2)}</td><td>${pct(r.f1, 2)}</td><td>${r.fps ? r.fps.toFixed(1) : '–'}</td><td>${fmt(r.params)}</td></tr>`).join('');
-  const base = `/api/models/${encodeURIComponent(cur.id)}/files/`;
-  $('#imgCm').src = cur.mock ? '' : base + 'confusion_matrix.png'; $('#imgLoss').src = cur.mock ? '' : base + 'loss_curve.png';
-  const pc = m.metrics.per_class || {};
-  $('#pcTable tbody').innerHTML = m.classes.filter(c => pc[c]).map(c => `<tr><td>${badge(c)}</td><td>${pct(pc[c].precision, 2)}</td><td>${pct(pc[c].recall, 2)}</td><td>${pct(pc[c]['f1-score'], 2)}</td><td>${fmt(pc[c].support)}</td></tr>`).join('');
+  try {
+    const [mr, cr] = await Promise.all([
+      fetch(`/api/models/${encodeURIComponent(cur.id)}/metrics`),
+      fetch(`/api/compare?dataset=${encodeURIComponent(cur.dataset)}&task=${encodeURIComponent(cur.task)}&split=${encodeURIComponent(cur.split)}`)]);
+    if (!mr.ok || !cr.ok) throw new Error('Failed to load model metrics');
+    const [m, cmp] = await Promise.all([mr.json(), cr.json()]);
+    const s = m.summary;
+    $('#resKpis').innerHTML = [['Accuracy', pct(s.accuracy, 2)], ['Precision', pct(s.precision, 2)], ['Recall', pct(s.recall, 2)], ['F1-score', pct(s.f1, 2)],
+      ['Inference speed', s.fps ? s.fps.toFixed(1) + ' FPS' : '–'], ['Parameters', fmt(s.params)]].map(([k, v]) => `<div class="kpi"><small>${k}</small><b>${v}</b></div>`).join('');
+    $('#cmpTitle').textContent = `Model comparison — ${cur.dataset}, ${cur.task}-class, ${cur.split} split`;
+    $('#cmp tbody').innerHTML = cmp.map(r => `<tr${r.id === cur.id ? ' style="background:#1f6feb22"' : ''}><td>${esc(r.model)}</td><td>${pct(r.accuracy, 2)}</td><td>${pct(r.precision, 2)}</td><td>${pct(r.recall, 2)}</td><td>${pct(r.f1, 2)}</td><td>${r.fps ? r.fps.toFixed(1) : '–'}</td><td>${fmt(r.params)}</td></tr>`).join('');
+    $('#resImgs').classList.toggle('hidden', !!cur.mock);
+    if (!cur.mock) {
+      const base = `/api/models/${encodeURIComponent(cur.id)}/files/`;
+      for (const [imgSel, cardSel, file] of [['#imgCm', '#cardCm', 'confusion_matrix.png'], ['#imgLoss', '#cardLoss', 'loss_curve.png']]) {
+        const img = $(imgSel), card = $(cardSel);
+        card.classList.remove('hidden');
+        img.onerror = () => card.classList.add('hidden');
+        img.src = base + file;
+      }
+    } else {
+      $('#imgCm').removeAttribute('src');
+      $('#imgLoss').removeAttribute('src');
+    }
+    const pc = m.metrics.per_class || {};
+    const pcRows = m.classes.filter(c => pc[c]).map(c => `<tr><td>${badge(c)}</td><td>${pct(pc[c].precision, 2)}</td><td>${pct(pc[c].recall, 2)}</td><td>${pct(pc[c]['f1-score'], 2)}</td><td>${fmt(pc[c].support)}</td></tr>`).join('');
+    $('#cardPc').classList.toggle('hidden', !pcRows);
+    $('#pcTable tbody').innerHTML = pcRows;
+  } catch (e) {
+    showMsg('#resMsg', 'Error loading results: ' + e.message);
+  }
 }
 
 init();

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import random
 import time
 from pathlib import Path
@@ -45,7 +46,13 @@ def preview(row: pd.Series, k: int = 4) -> dict:
     for c, v in row.items():
         if str(c).startswith("__"):
             continue
-        out[str(c)] = round(float(v), 3) if isinstance(v, (float, np.floating)) else (v.item() if hasattr(v, "item") else v)
+        val = v.item() if hasattr(v, "item") else v
+        if isinstance(val, (float, np.floating)):
+            out[str(c)] = round(float(val), 3) if math.isfinite(float(val)) else None
+        elif pd.isna(val):
+            out[str(c)] = None
+        else:
+            out[str(c)] = val
         if len(out) >= k:
             break
     return out
@@ -114,12 +121,16 @@ async def predict_one(body: One):
 @app.post("/api/predict/batch")
 async def predict_batch(model: str = Form(...), file: UploadFile = File(...), max_rows: int = Form(50000)):
     b = bundle_or_404(model)
+    if max_rows < 1:
+        raise HTTPException(400, "max_rows must be >= 1")
     raw = await file.read()
     try:
         df = read_upload(raw, b)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, f"could not read CSV: {e}")
     df = df.head(max_rows).reset_index(drop=True)
+    if df.empty:
+        raise HTTPException(400, "CSV contains no flow rows")
     missing = [c for c in b.required_columns if c not in df.columns]
     if missing:
         raise HTTPException(400, f"CSV is missing {len(missing)} column(s) this model needs, e.g. {missing[:10]}")
