@@ -20,6 +20,7 @@
 
 <nav>
   <button class="tab active" data-tab="live">Live Demo</button>
+  <button class="tab" data-tab="incidents">Incidents</button>
   <button class="tab" data-tab="analyze">Analyze CSV</button>
   <button class="tab" data-tab="results">Model Results</button>
 </nav>
@@ -54,6 +55,37 @@
   <div class="card">
     <h3>Live traffic feed</h3>
     <div class="tablewrap"><table id="feed"><thead><tr><th>Time</th><th>Flow</th><th>Detected as</th><th>Confidence</th><th>Ground truth</th><th></th></tr></thead><tbody></tbody></table></div>
+  </div>
+</section>
+
+<!-- ============ INCIDENTS ============ -->
+<section id="tab-incidents" class="tabpane hidden">
+  <div class="controls card">
+    <label for="incWindow">Grouping window</label>
+    <select id="incWindow">
+      <option value="15">15 seconds</option>
+      <option value="30">30 seconds</option>
+      <option value="60" selected>60 seconds</option>
+      <option value="300">5 minutes</option>
+    </select>
+    <label style="display:flex;align-items:center;gap:6px"><input id="incAuto" type="checkbox" checked> Auto-refresh (2s)</label>
+    <button id="btnIncRefresh" class="btn">Refresh</button>
+    <button id="btnIncClear" class="btn danger">Clear ingested</button>
+  </div>
+  <div id="incMsg" class="notice hidden"></div>
+  <div class="kpis">
+    <div class="kpi"><small>Ingested flows</small><b id="iTotal">0</b></div>
+    <div class="kpi"><small>Normal flows</small><b id="iNorm" class="g">0</b></div>
+    <div class="kpi"><small>Attack flows</small><b id="iAtk" class="r">0</b></div>
+    <div class="kpi"><small>Grouped incidents</small><b id="iCount">0</b></div>
+  </div>
+  <div class="card">
+    <h3>Detected Incidents (grouped by source IP &amp; time window)</h3>
+    <div class="tablewrap"><table id="incTable"><thead><tr><th>Attack type</th><th>Source</th><th>Start time</th><th>Flows</th><th>Duration</th><th>Confidence</th><th>Summary</th></tr></thead><tbody></tbody></table></div>
+  </div>
+  <div class="card">
+    <h3>Recent Ingested Shop Flows</h3>
+    <div class="tablewrap short"><table id="incFlows"><thead><tr><th>Time</th><th>Source → Target</th><th>Detected as</th><th>Confidence</th></tr></thead><tbody></tbody></table></div>
   </div>
 </section>
 

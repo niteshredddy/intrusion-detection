@@ -170,3 +170,36 @@ def test_ingest_and_recent(client: TestClient, mock_model_id: str):
     assert client.post("/api/ingest/clear").status_code == 200
     assert client.get("/api/ingest/recent").json()["stored"] == 0
 
+
+def test_incidents_grouping(client: TestClient, monkeypatch):
+    from backend import app as backend_app
+
+    assert client.post("/api/ingest/clear").status_code == 200
+    b = next(iter(backend_app.reg.bundles.values()))
+
+    def fake_predict(df):
+        return ["DoS attacks-Slowloris"] * len(df), [0.97] * len(df)
+
+    monkeypatch.setattr(b, "predict", fake_predict)
+
+    flows = [
+        {"IPV4_SRC_ADDR": "172.28.0.50", "IPV4_DST_ADDR": "172.28.0.10", "ts": 1000.0},
+        {"IPV4_SRC_ADDR": "172.28.0.50", "IPV4_DST_ADDR": "172.28.0.10", "ts": 1030.0},
+        # Outside 60s window -> separate incident
+        {"IPV4_SRC_ADDR": "172.28.0.50", "IPV4_DST_ADDR": "172.28.0.10", "ts": 1200.0},
+    ]
+    r = client.post("/api/ingest", json={"model": b.id, "flows": flows})
+    assert r.status_code == 200
+
+    inc_res = client.get("/api/incidents?window_sec=60").json()
+    assert inc_res["incident_count"] == 2
+    newest, older = inc_res["incidents"][0], inc_res["incidents"][1]
+    assert newest["count"] == 1
+    assert older["count"] == 2
+    assert older["duration_s"] == 30.0
+    assert older["confidence"] == 0.97
+    assert "DoS attacks-Slowloris from 172.28.0.50, 2 flows in 30 s, confidence 0.97" == older["summary"]
+
+    assert client.post("/api/ingest/clear").status_code == 200
+
+

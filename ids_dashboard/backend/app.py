@@ -321,4 +321,81 @@ def ingest_clear():
     return {"ok": True}
 
 
+def _group_incidents(events: list[dict], window_sec: float) -> list[dict]:
+    """Group attack detections from the same (src_ip, attack_type) within window_sec."""
+    attacks = [e for e in events if e["attack"]]
+    attacks.sort(key=lambda e: e["ts"])
+    open_groups: dict[tuple[str, str], dict] = {}
+    closed: list[dict] = []
+
+    for ev in attacks:
+        key = (ev["src_ip"], ev["pred"])
+        grp = open_groups.get(key)
+        if grp is not None and (ev["ts"] - grp["end_ts"]) <= window_sec:
+            grp["end_ts"] = max(grp["end_ts"], ev["ts"])
+            grp["count"] += 1
+            grp["conf_sum"] += ev["conf"]
+            grp["mock"] = grp["mock"] or bool(ev.get("mock"))
+            if ev.get("dst_ip"):
+                grp["dst_ips"].add(ev["dst_ip"])
+        else:
+            if grp is not None:
+                closed.append(grp)
+            open_groups[key] = {
+                "attack_type": ev["pred"],
+                "src_ip": ev["src_ip"],
+                "dst_ips": {ev["dst_ip"]} if ev.get("dst_ip") else set(),
+                "start_ts": ev["ts"],
+                "end_ts": ev["ts"],
+                "count": 1,
+                "conf_sum": ev["conf"],
+                "mock": bool(ev.get("mock")),
+            }
+
+    all_groups = closed + list(open_groups.values())
+    all_groups.sort(key=lambda g: g["end_ts"], reverse=True)
+    incidents = []
+    for idx, g in enumerate(all_groups, start=1):
+        dur = max(0.0, g["end_ts"] - g["start_ts"])
+        conf = g["conf_sum"] / g["count"]
+        dur_txt = f"{dur:.0f} s" if dur >= 1.0 or dur == 0 else f"{dur:.1f} s"
+        incidents.append(
+            {
+                "id": f"inc-{idx}",
+                "attack_type": g["attack_type"],
+                "src_ip": g["src_ip"],
+                "dst_ips": sorted(g["dst_ips"]),
+                "start_ts": g["start_ts"],
+                "end_ts": g["end_ts"],
+                "duration_s": round(dur, 2),
+                "count": g["count"],
+                "confidence": round(conf, 4),
+                "mock": g["mock"],
+                "summary": f"{g['attack_type']} from {g['src_ip']}, {g['count']:,} flow{'s' if g['count'] != 1 else ''} in {dur_txt}, confidence {conf:.2f}",
+            }
+        )
+    return incidents
+
+
+@app.get("/api/incidents")
+def list_incidents(window_sec: float = 60.0, min_flows: int = 1):
+    window_sec = float(min(max(window_sec, 1.0), 3600.0))
+    min_flows = max(min_flows, 1)
+    with _ingest_lock:
+        items = list(_ingest_events)
+        total_seen = _ingest_seq
+    incidents = [inc for inc in _group_incidents(items, window_sec) if inc["count"] >= min_flows]
+    n_attack = sum(1 for e in items if e["attack"])
+    return {
+        "window_sec": window_sec,
+        "total_seen": total_seen,
+        "stored_flows": len(items),
+        "attack_flows": n_attack,
+        "normal_flows": len(items) - n_attack,
+        "incident_count": len(incidents),
+        "incidents": incidents,
+        "recent_flows": list(reversed(items[-25:])),
+    }
+
+
 app.mount("/", StaticFiles(directory=FRONTEND, html=True), name="frontend")

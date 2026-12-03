@@ -36,6 +36,9 @@ async function init() {
   initCharts();
   setInterval(tick, 1000);
   setInterval(render, 400);
+  setInterval(() => {
+    if (!$('#tab-incidents').classList.contains('hidden') && $('#incAuto').checked) loadIncidents();
+  }, 2000);
 }
 function setModel(id) {
   cur = models.find(m => m.id === id);
@@ -53,6 +56,7 @@ $$('.tab').forEach(b => b.onclick = () => {
   $$('.tab').forEach(x => x.classList.toggle('active', x === b));
   $$('.tabpane').forEach(p => p.classList.toggle('hidden', p.id !== 'tab-' + b.dataset.tab));
   if (b.dataset.tab === 'results') loadResults();
+  if (b.dataset.tab === 'incidents') loadIncidents();
 });
 
 /* ---------------- charts ---------------- */
@@ -216,5 +220,49 @@ async function loadResults() {
     showMsg('#resMsg', 'Error loading results: ' + e.message);
   }
 }
+
+/* ---------------- incidents ---------------- */
+async function loadIncidents() {
+  hideMsg('#incMsg');
+  const w = $('#incWindow') ? $('#incWindow').value : 60;
+  try {
+    const r = await fetch(`/api/incidents?window_sec=${encodeURIComponent(w)}`);
+    if (!r.ok) throw new Error(r.statusText);
+    const d = await r.json();
+    $('#iTotal').textContent = fmt(d.stored_flows);
+    $('#iNorm').textContent = fmt(d.normal_flows);
+    $('#iAtk').textContent = fmt(d.attack_flows);
+    $('#iCount').textContent = fmt(d.incident_count);
+    const tb = $('#incTable tbody');
+    if (!d.incidents.length) {
+      tb.innerHTML = '<tr><td colspan="7" class="muted">No incidents yet. Ingest flows via <code>POST /api/ingest</code> or run the lab flow forwarder.</td></tr>';
+    } else {
+      tb.innerHTML = d.incidents.map(inc => {
+        const t = new Date(inc.start_ts * 1000).toLocaleTimeString();
+        const dur = inc.duration_s >= 1 || inc.duration_s === 0 ? `${Math.round(inc.duration_s)} s` : `${inc.duration_s.toFixed(1)} s`;
+        const mockTag = inc.mock ? ' <span class="pill">MOCK</span>' : '';
+        return `<tr class="threat"><td>${badge(inc.attack_type)}${mockTag}</td><td><code>${esc(inc.src_ip)}</code></td><td>${t}</td><td><b>${fmt(inc.count)}</b></td><td>${dur}</td><td>${confBar(inc.confidence)}</td><td>${esc(inc.summary)}</td></tr>`;
+      }).join('');
+    }
+    const ftb = $('#incFlows tbody');
+    if (!d.recent_flows.length) {
+      ftb.innerHTML = '<tr><td colspan="4" class="muted">No flows ingested yet.</td></tr>';
+    } else {
+      ftb.innerHTML = d.recent_flows.map(f => {
+        const t = new Date(f.ts * 1000).toLocaleTimeString();
+        const ep = f.dst_ip ? `${esc(f.src_ip)} → ${esc(f.dst_ip)}${f.dst_port ? ':' + esc(f.dst_port) : ''}` : esc(f.src_ip);
+        return `<tr class="${f.attack ? 'threat' : ''}"><td>${t}</td><td><code>${ep}</code></td><td>${badge(f.pred)}</td><td>${confBar(f.conf)}</td></tr>`;
+      }).join('');
+    }
+  } catch (e) {
+    showMsg('#incMsg', 'Error loading incidents: ' + e.message);
+  }
+}
+$('#incWindow').onchange = loadIncidents;
+$('#btnIncRefresh').onclick = loadIncidents;
+$('#btnIncClear').onclick = async () => {
+  await fetch('/api/ingest/clear', {method: 'POST'});
+  loadIncidents();
+};
 
 init();
