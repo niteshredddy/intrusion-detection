@@ -1,0 +1,5 @@
+# Training outputs (run folders + summary.csv) are large artifacts, not source.
+runs/
+
+# Scratch cache created by test/tooling runs
+cache/
