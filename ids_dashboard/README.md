@@ -85,6 +85,9 @@ From project root (using the dashboard venv or an environment with `fastapi`, `h
 pytest -v ids_dashboard/tests/test_api.py badminton_shop/tests/test_shop.py flow_capture/tests/test_pcap_to_nfv2.py badminton_shop/lab_attacks/tests/test_target_guard.py
 ```
 
+## 6. Cloud deployment (Public URL, without attack lab)
+See [DEPLOY.md](DEPLOY.md) for Hugging Face Spaces (Docker), Render (`render.yaml`), and Railway instructions (`IDS_PUBLIC_DEMO=1`).
+
 ## API
 | Route | Purpose |
 |---|---|

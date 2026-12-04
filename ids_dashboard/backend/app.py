@@ -34,6 +34,10 @@ SHOP_LOCAL_URL = os.environ.get("BADMINTON_SHOP_URL", "http://127.0.0.1:8080")
 ALLOWED_FILES = {"confusion_matrix.png", "loss_curve.png"}
 ALLOWED_LAB_ACTIONS = {"benign", "scan", "slowloris", "bruteforce", "synflood"}
 MAX_INGEST_STORE = 20000
+
+
+def is_public_demo() -> bool:
+    return os.environ.get("IDS_PUBLIC_DEMO", "").strip().lower() in {"1", "true", "yes"}
 reg = Registry()
 _ingest_lock = threading.Lock()
 _ingest_events: deque[dict] = deque(maxlen=MAX_INGEST_STORE)
@@ -137,7 +141,11 @@ def _capture_watcher_loop():
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    watch = os.environ.get("IDS_WATCH_CAPTURES", "1") != "0" and not os.environ.get("PYTEST_CURRENT_TEST")
+    watch = (
+        not is_public_demo()
+        and os.environ.get("IDS_WATCH_CAPTURES", "1") != "0"
+        and not os.environ.get("PYTEST_CURRENT_TEST")
+    )
     t = None
     if watch:
         _watcher_stop.clear()
@@ -230,7 +238,12 @@ def preview(row: pd.Series, k: int = 4) -> dict:
 # ------------------------------------------------------------------ info endpoints
 @app.get("/api/health")
 def health():
-    return dict(ok=True, models=len(reg.bundles), mock=any(b.mock for b in reg.bundles.values()))
+    return dict(
+        ok=True,
+        models=len(reg.bundles),
+        mock=any(b.mock for b in reg.bundles.values()),
+        public_demo=is_public_demo(),
+    )
 
 
 @app.get("/api/models")
@@ -560,14 +573,20 @@ def _probe_shop() -> dict:
 
 @app.get("/api/lab/status")
 async def lab_status():
-    shop = await run_in_threadpool(_probe_shop)
+    public = is_public_demo()
+    shop = (
+        {"online": False, "url": None, "target_ip": "172.28.0.10", "port": 8080, "subnet": "172.28.0.0/24", "products": []}
+        if public
+        else await run_in_threadpool(_probe_shop)
+    )
     pending = 0
-    if CAPTURED_FLOWS_DIR.exists():
+    if not public and CAPTURED_FLOWS_DIR.exists():
         pending = sum(1 for f in CAPTURED_FLOWS_DIR.glob("*.jsonl") if not f.name.startswith("."))
     b = _default_ingest_bundle()
     with _lab_action_lock:
         act = dict(_lab_action_state)
     return {
+        "public_demo": public,
         "shop": shop,
         "capture": {
             "dir": str(CAPTURED_FLOWS_DIR),
@@ -627,6 +646,8 @@ def _run_lab_action_worker(action: str):
 
 @app.post("/api/lab/action")
 def trigger_lab_action(body: LabActionRequest):
+    if is_public_demo():
+        raise HTTPException(403, "Lab attack runner is disabled in public demo mode")
     if body.action not in ALLOWED_LAB_ACTIONS:
         raise HTTPException(400, f"action must be one of {sorted(ALLOWED_LAB_ACTIONS)}")
     with _lab_action_lock:

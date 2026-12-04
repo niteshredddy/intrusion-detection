@@ -29,7 +29,16 @@ const confBar = c => `<span class="confbar"><i style="width:${(c * 100).toFixed(
 
 /* ---------------- bootstrap ---------------- */
 async function init() {
-  try { models = await (await fetch('/api/models')).json(); }
+  try {
+    const [mRes, hRes] = await Promise.all([fetch('/api/models'), fetch('/api/health')]);
+    models = await mRes.json();
+    const health = await hRes.json();
+    if (health.public_demo) {
+      // In cloud/public deployments, switch landing view to Live Demo Replay (lab stays local-only).
+      $$('.tab').forEach(x => x.classList.toggle('active', x.dataset.tab === 'live'));
+      $$('.tabpane').forEach(p => p.classList.toggle('hidden', p.id !== 'tab-live'));
+    }
+  }
   catch (e) { showMsg('#liveMsg', 'Cannot reach the API. Start it with: uvicorn backend.app:app --port 8000'); return; }
   const sel = $('#modelSel');
   const prim = models.filter(m => m.primary), other = models.filter(m => !m.primary);
@@ -251,6 +260,16 @@ async function loadLabStatus() {
     if (!r.ok) return;
     const d = await r.json();
     const pill = $('#shopPill'), link = $('#shopLink'), btn = $('#shopBrowseBtn');
+    if (d.public_demo) {
+      pill.className = 'pill';
+      pill.textContent = '☁ Public Cloud Mode (Lab Local-Only)';
+      link.classList.add('hidden'); btn.classList.add('hidden');
+      $('#pipeShopTitle').textContent = '🏸 ShuttleCourt Shop (Local Docker Only)';
+      $('#shopCatalog').innerHTML = '<span class="muted">The isolated Docker shop &amp; attack tools are disabled in public cloud deployments for safety. Use <b>Live Demo (Replay)</b>, <b>Analyze CSV</b>, and <b>Model Results</b>.</span>';
+      $$('.lab-act').forEach(b => b.disabled = true);
+      $('#labActStatus').textContent = 'Disabled in public cloud mode (IDS_PUBLIC_DEMO=1).';
+      return;
+    }
     if (d.shop.online) {
       pill.className = 'pill ok';
       pill.textContent = `🏸 Shop Online (${d.shop.products.length} items · internal lab)`;

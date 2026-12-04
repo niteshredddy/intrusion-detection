@@ -215,4 +215,16 @@ def test_lab_status_and_action_validation(client: TestClient):
     assert bad.status_code == 400
 
 
+def test_public_demo_mode_blocks_lab_actions(client: TestClient, monkeypatch):
+    monkeypatch.setenv("IDS_PUBLIC_DEMO", "1")
+    h = client.get("/api/health").json()
+    assert h["public_demo"] is True
+    st = client.get("/api/lab/status").json()
+    assert st["public_demo"] is True
+    assert st["shop"]["online"] is False
+    res = client.post("/api/lab/action", json={"action": "scan"})
+    assert res.status_code == 403
+
+
+
 
