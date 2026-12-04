@@ -2,6 +2,10 @@
 
 All numbers below come from `runs/summary.csv` (one row per finished training run). Nothing is invented, estimated, or rounded.
 
+## Deduplication check
+
+`runs/summary.csv` appends on re-runs. Checked for duplicate run tags: **0 duplicates** across all 17 rows (every tag is unique). No deduplication was needed.
+
 ## Runs
 
 | Dataset | Task | Split | Model | Epochs run | Accuracy | Precision | Recall | F1 | Weighted F1 | Test rows | Params | FPS | Train minutes |
@@ -26,7 +30,11 @@ All numbers below come from `runs/summary.csv` (one row per finished training ru
 
 Source: `runs/summary.csv`, columns `accuracy, precision, recall, f1, weighted_f1` per row.
 
-## What ran
+## Baselines: same split, seed, cap as mtran
+
+All four baselines (cnn, rnn, lstm, vit) ran on NSL-KDD with `--split paper --seed 42 --cap_per_class 5000`, matching mtran exactly. Each has n_train=106931, n_test=29704, side=16, confirming identical data splits.
+
+## Ablations: what the numbers actually show
 
 **Priority rows (a–e), model `mtran`, `--epochs 10 --patience 5 --batch 512 --cap_per_class 5000 --seed 42 --cpu`:**
 - (a) NSL-KDD binary/paper → acc 0.9880, F1 0.9875
@@ -35,22 +43,40 @@ Source: `runs/summary.csv`, columns `accuracy, precision, recall, f1, weighted_f
 - (d) UNSW-NB15 multi/paper → acc 0.7692, F1 0.5382 (time cap at epoch 5 of 10)
 - (e) CIC-DDoS 2019 multi/paper → acc 0.6720, F1 0.6297
 
-**Baselines** (NSL-KDD, `--epochs 10 --patience 5 --batch 512 --cap_per_class 5000 --seed 42 --cpu`):
-- Binary: cnn (F1 0.9863), rnn (F1 0.9737), lstm (F1 0.9820), vit (F1 0.9828)
-- Multi: cnn (F1 0.8831), rnn (F1 0.7919), lstm (F1 0.6743), vit (F1 0.8058)
-
-**Ablations** (NSL-KDD multi/paper, same flags):
+**Corrected ablation interpretation** (NSL-KDD multi/paper, same flags):
+- mtran (full CFE fusion): F1 0.8965
 - mtran_p1 (single branch kind 0): F1 0.8656 (early-stop ep 7)
 - mtran_p2 (single branch kind 1): F1 0.8930
 - mtran_p3 (single branch kind 2): F1 0.8980
-- mtran_concat (3 branches, concat instead of CFE): F1 0.8512
+- mtran_concat (3 branches, plain concat instead of CFE): F1 0.8512
 
-## Key findings
+The full mtran model does **NOT** beat the best single branch. mtran_p3 (single coarse branch, two stacked dilated 3×3 convs) has the highest multi-class F1 at 0.8980, slightly above mtran at 0.8965. mtran_p2 has the highest multi-class accuracy at 0.9811, above mtran at 0.9735. All differences between mtran, p2, and p3 are under 0.5 points with one seed — they are **within noise**, not a confirmed win for CFE fusion.
 
-- **mtran (full CFE fusion) is the best multi model** at F1 0.8965, narrowly ahead of mtran_p3 (0.8980 vs 0.8965 — within noise) and mtran_p2 (0.8930). mtran_concat (plain concat, no CFE) drops to 0.8512, showing CFE matters.
-- **Split matters a lot**: NSL-KDD multi drops from F1 0.8965 (paper/random split) to 0.6465 (official split) — the paper's reported high numbers likely come from a random split, not the official train/test files.
-- **Binary task is nearly solved** on NSL-KDD: all models reach F1 0.9737–0.9875.
-- **Multi-class is harder**: rare classes (R2L, U2R) limit macro-F1 even when accuracy is high (~0.97).
+The one clear result: **plain concatenation (mtran_concat) is much worse than CFE** (F1 0.8512 vs 0.8965 for mtran). CFE clearly beats no fusion, but the full CFE model does not consistently beat the best single branch.
+
+## Per-class F1 table — NSL-KDD multi-class variants
+
+| Class | Support | mtran F1 | mtran_p1 F1 | mtran_p2 F1 | mtran_p3 F1 | mtran_concat F1 | Winner |
+|---|---|---|---|---|---|---|---|
+| DoS | 10678 | 0.9902 | 0.9920 | 0.9953 | 0.9968 | 0.9965 | p3 |
+| Normal | 15411 | 0.9750 | 0.9736 | 0.9822 | 0.9846 | 0.9807 | p3 |
+| Probe | 2815 | 0.9656 | 0.9510 | 0.9744 | 0.9793 | 0.9756 | p3 |
+| R2L | 776 | 0.7595 | 0.7447 | 0.8128 | 0.8294 | 0.7969 | p3 |
+| U2R | 24 | 0.7925 | 0.6667 | 0.7000 | 0.7000 | 0.5060 | mtran |
+| **macro F1** | 29704 | **0.8965** | **0.8656** | **0.8930** | **0.8980** | **0.8512** | p3 |
+
+Per-class metrics (precision, recall, F1, support) are read from each run folder's `per_class.csv`:
+- `nsl_kdd__multi__mtran__paper/per_class.csv`
+- `nsl_kdd__multi__mtran_p1__paper/per_class.csv`
+- `nsl_kdd__multi__mtran_p2__paper/per_class.csv`
+- `nsl_kdd__multi__mtran_p3__paper/per_class.csv`
+- `nsl_kdd__multi__mtran_concat__paper/per_class.csv`
+
+### Does any branch win on particular attack types?
+
+From the table, **mtran_p3 (single coarse branch, kind 2)** wins on DoS, Normal, Probe, and R2L — four of the five classes. The full mtran model only wins on U2R (the rarest class, support=24), where its F1 of 0.7925 exceeds p2/p3 at 0.7000 and p1 at 0.6667. Concat is the worst on every class except U2R where it is also worst (0.5060).
+
+This does **not** support the paper's claim that multi-scale fusion wins across attack types. On NSL-KDD, the single coarse branch (p3) dominates on common classes; CFE fusion only helps on the rarest class (U2R), and the overall macro-F1 differences among mtran/p2/p3 are within noise (~0.5 points, one seed).
 
 ## Failures / interrupted runs
 
@@ -63,7 +89,7 @@ Source: `runs/summary.csv`, columns `accuracy, precision, recall, f1, weighted_f
 - Baselines and ablations on UNSW-NB15 and CIC-DDoS 2019 (only mtran trained there).
 - NSL-KDD binary/official and multi/official for baselines/ablations.
 - All four NF datasets and `nf_all` (binary and multi, plus `--holdout` cross-dataset runs).
-- Per-class breakdowns exist as `per_class.csv` inside each run folder but are not tabulated here.
+- Per-class breakdowns exist as `per_class.csv` inside each run folder; only NSL-KDD multi-class variants are tabulated above.
 
 ## Reproducibility notes
 
