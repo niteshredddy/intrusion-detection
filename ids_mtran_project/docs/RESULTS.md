@@ -14,7 +14,8 @@ All numbers below come from `runs/summary.csv` (one row per finished training ru
 | nsl_kdd | multi | paper | mtran | 7 | 0.973538917317533 | 0.8775366933427383 | 0.9188189591396778 | 0.8965477778154242 | 0.973801783462343 | 29704 | 546469 | 67.06 | 117.42 |
 | nsl_kdd | multi | official | mtran | 10 | 0.7598030518097941 | 0.8053379633638459 | 0.6170991879176271 | 0.646516865940517 | 0.7346326870981892 | 22544 | 546469 | 19.06 | 226.54 |
 | unsw_nb15 | multi | paper | mtran | 5 | 0.7692263822749437 | 0.5549962509673404 | 0.6071635404596282 | 0.5381784481167027 | 0.7826613141791865 | 35069 | 547114 | 38.66 | 105.85 |
-| cic_ddos2019 | multi | paper | mtran | 10 | 0.671989608801956 | 0.6833044215995789 | 0.6926168831168832 | 0.629704440123862 | 0.6058478776030914 | 13088 | 547630 | 55.38 | 92.23 |
+| cic_ddos2019 | multi | paper | mtran | 24 | 0.7011 | 0.7291 | 0.7198 | 0.7057 | 0.7057 | 13088 | 547630 | 56.9 | 111.4 |
+| cic_ddos2019 | binary | paper | mtran | 12 | 0.9991 | 0.9998 | 0.9993 | 0.9995 | 0.9995 | 13088 | 547630 | 56.2 | 63.6 |
 | nsl_kdd | binary | paper | cnn | 10 | 0.9868031241583625 | 0.9873098226179625 | 0.9852375288602813 | 0.9862725871970864 | 0.9868026082725581 | 29704 | 93154 | 1022.39 | 13.20 |
 | nsl_kdd | binary | paper | rnn | 10 | 0.9748182063021815 | 0.9785880856476574 | 0.968865878402015 | 0.9737027141049079 | 0.974813090687532 | 29704 | 51970 | 824.60 | 3.05 |
 | nsl_kdd | binary | paper | lstm | 10 | 0.9827632642068408 | 0.9888612983327421 | 0.9751626670398097 | 0.9819642102296745 | 0.9827581638623057 | 29704 | 207106 | 537.13 | 7.24 |
@@ -40,8 +41,8 @@ All four baselines (cnn, rnn, lstm, vit) ran on NSL-KDD with `--split paper --se
 - (a) NSL-KDD binary/paper → acc 0.9880, F1 0.9875
 - (b) NSL-KDD multi/paper → acc 0.9735, F1 0.8965 (early-stopped epoch 7)
 - (c) NSL-KDD multi/official → acc 0.7598, F1 0.6465 (harder split; F1 drops 28% vs paper)
-- (d) UNSW-NB15 multi/paper → acc 0.7692, F1 0.5382 (time cap at epoch 5 of 10)
-- (e) CIC-DDoS 2019 multi/paper → acc 0.6720, F1 0.6297
+- (d) UNSW-NB15 multi/paper → acc 0.7692, F1 0.5382 (time cap at epoch 5 of 10; rerun with epochs=30 pending GPU — see docs/COLAB_TODO.md)
+- (e) CIC-DDoS 2019 multi/paper → acc 0.7011, F1 0.7057 (rerun epochs=30, early-stop epoch 24; improved from 0.6720 at epoch 10)
 
 **Corrected ablation interpretation** (NSL-KDD multi/paper, same flags):
 - mtran (full CFE fusion): F1 0.8965
@@ -81,8 +82,16 @@ This does **not** support the paper's claim that multi-scale fusion wins across 
 ## Failures / interrupted runs
 
 - No run failed outright.
-- Row (d) UNSW-NB15 multi/paper hit `--max_minutes 95` after epoch 5 (about 22 min/epoch), reporting a partially-trained result. Flag change only — recipe unchanged.
+- Row (d) UNSW-NB15 multi/paper hit `--max_minutes 95` after epoch 5 (about 22 min/epoch), reporting a partially-trained result. Flag change only — recipe unchanged. Full 30-epoch rerun pending GPU (docs/COLAB_TODO.md).
 - `--max_minutes 95` used on rows (c), (d), (e) and most baselines/ablations so each run fits the single shell slot and writes `metrics.json` before the cap. Default `--epochs 10` kept; time cap, not early stopping, ended (d).
+
+**CIC-DDoS 2019 diagnostics (Step 2):**
+- Class counts after capping: 14 classes, 13 at 5000 each + WebDDoS 439 (natural count, none dropped by min_class_count=20).
+- 64 fully-duplicate feature rows exist, all **Benign** with zero ports and tiny durations — benign traffic collapses to near-identical feature vectors.
+- Reflection attacks (DNS, LDAP, MSSQL, NetBIOS, SSDP) all show `inf` Flow Packets/Bytes/s (zero-duration flows) and similar huge Fwd Header Length — they are nearly indistinguishable in features.
+- Per-class results: SSDP F1=0.0 (completely missed), DNS recall=0.034, NetBIOS recall=0.037 (all reflection classes fail); NTP/TFTP/MSSQL do well (recall 0.835–0.996).
+- CIC-DDoS binary rerun (epochs=30, --force): acc=0.9991, F1=0.9995 (early-stop epoch 12, 63.6 min) — binary is solved; the problem is purely multi-class separation of reflection attacks.
+- Did NOT change the training recipe (no tuning on test split).
 
 ## What is missing (not trained)
 
