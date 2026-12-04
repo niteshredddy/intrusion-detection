@@ -1,189 +1,251 @@
-# IDS-MTran: Multi-Scale Transformer Network Intrusion Detection
+# IDS-MTran: Multi-Scale Transformer Network Intrusion Detection & Live Docker Lab
 
-A deep-learning Intrusion Detection System (IDS) that classifies network traffic as normal or as a specific attack type,
-plus a dashboard that shows its detections live. It re-implements and extends the paper
-*"A novel multi-scale network intrusion detection model with transformer"* (Xi, Wang & Wang, *Scientific Reports* 14:23239, 2024).
+A deep-learning Intrusion Detection System (IDS) that classifies network flow records as benign or as a specific attack type, complete with a **FastAPI + Chart.js monitoring dashboard** and an **isolated Docker Compose badminton e-commerce lab** for live packet capture, NetFlow-v2 conversion, and attack detection.
+
+Re-implements and extends *"A novel multi-scale network intrusion detection model with transformer"* (Xi, Wang & Wang, *Scientific Reports* **14**, 23239, 2024).
 
 | | |
 |---|---|
-| **Category** | Cyber security |
-| **Stack** | Python, PyTorch, NumPy, pandas, scikit-learn, Matplotlib, FastAPI, HTML/JS, Chart.js |
-| **Training** | Google Colab (GPU) |
-| **Development** | Antigravity |
-| **Mentor** | Paramesh |
+| **Stack** | Python 3.12+, PyTorch, NumPy, pandas, scikit-learn, Matplotlib, FastAPI, HTML/JS, Chart.js, Docker Compose |
+| **Trained Bundles Included** | **34** pre-trained models in `ids_dashboard/models/` (`mtran`, ablations, and `cnn`/`rnn`/`lstm`/`vit` baselines) |
+| **Demo Data Included** | Test-split replay CSVs for `nsl_kdd`, `unsw_nb15`, `cic_ddos2019`, and `nf_cse_cic_ids2018` in `ids_dashboard/demo_data/` |
+| **Live Lab** | Isolated FastAPI Badminton Shop (`172.28.0.10:8080`) + `tcpdump` NetFlow-v2 extractor + guarded attack runner (`172.28.0.0/24`) |
 
 ---
 
-## 1. What the project does
+## 1. Architecture
 
-Network traffic is summarised as **flow records** (duration, bytes, packet counts, flags and so on). The system:
+![IDS-MTran Project Structural Architecture](ids_dashboard/architecture.png)
 
-1. **Preprocesses** each record: one-hot encodes text fields, handles outliers (3σ), min-max normalises, zero-pads, and reshapes it into a square matrix.
-2. **Extracts multi-scale features** with three parallel convolution branches (1×1; 1×1 + dilated 3×3; 1×1 + two stacked dilated 3×3).
-3. **Enhances and patches** each branch with *Patching with Pooling* (PwP). Low-level patches are fused into higher-level ones.
-4. **Models each scale with a Transformer encoder** (multi-head self-attention, sinusoidal positional encoding).
-5. **Fuses the scales** with *Cross Feature Enrichment* (CFE) and classifies the flow with three linear layers.
-6. Trains with **focal loss** to cope with the heavy class imbalance (normal traffic far outnumbers attacks).
-
-Two kinds of task are supported: **binary** (normal vs attack) and **multi-class** (which attack type).
-
-The idea behind the paper is that attacks leave traces at different scales. Fine scales show short bursts and packet-size changes, and coarse scales show overall trends. A single-scale model misses some of them.
+### How the components connect
+1. **Model & Training Pipeline (`ids_mtran_project/`)**: Preprocesses raw flow records (`median` fill → $\mu \pm 3\sigma$ clip → min-max $[0,1]$ + one-hot → zero-padded $(1, \text{side}, \text{side})$ matrix), extracts multi-scale features via three parallel dilated conv branches + *Patching with Pooling* (`PwP`) + per-scale Transformer encoders + *Cross Feature Enrichment* (`CFE`), and trains with focal loss.
+2. **Isolated Badminton Shop Lab (`badminton_shop/`)**: Runs a FastAPI badminton store (`ShuttleCourt`: products, search, session login, cart, checkout) and a `tcpdump` capture sidecar (`badminton_capture`) on an **`internal: true` Docker bridge (`172.28.0.0/24`)** with no published host ports.
+3. **Live Flow Extraction (`flow_capture/`)**: Converts rotating 3-second PCAPs into **43-column `NF-CSE-CIC-IDS2018-v2` flow records** (`pcap_to_nfv2.py`) written to `badminton_shop/captured_flows/`.
+4. **Monitoring Dashboard (`ids_dashboard/`)**: Automatically ingests captured shop flows (or accepts `POST /api/ingest`), runs real PyTorch inference (`nf_cse_cic_ids2018__multi__mtran__paper` by default), and groups attack detections by `(src_ip, attack_type)` within a configurable time window into live **Incidents**.
 
 ---
 
-## 2. Project components
+## 2. Repository Structure
 
-```
-project/
-├── ids_mtran_project/        TRAINING PIPELINE (runs on Colab or locally)
+```text
+intrusion-detection/
+├── README.md                          # Project overview, architecture, run & deploy guide
+├── render.yaml                        # Render Blueprint (Docker deployment of dashboard)
+├── ids_mtran_project/                 # Training & evaluation pipeline (Colab / local)
 │   ├── ids_mtran/
-│   │   ├── data.py           loaders, sampling, splits, preprocessing
-│   │   ├── model.py          IDS-MTran + CNN / RNN / LSTM / ViT baselines
-│   │   ├── train.py          training, evaluation, plots, FPS, saves a run folder
-│   │   └── run_all.py        loop over datasets x tasks x models
-│   ├── notebooks/colab_runner.ipynb
-│   └── tests/                synthetic-data tests
-│
-└── ids_dashboard/            DASHBOARD (runs locally, CPU is enough)
-    ├── backend/              FastAPI: model registry, prediction, live stream
-    ├── frontend/             single-page UI (no build step)
-    ├── scripts/make_demo_samples.py
-    ├── models/               <- trained run folders go here
-    └── demo_data/            <- replay traffic goes here
+│   │   ├── data.py                    # Dataset loaders (zip streaming, reservoir sampling), Preprocessor
+│   │   ├── model.py                   # IDSMTran, ablations (mtran_p1..p3, mtran_concat), CNN/RNN/LSTM/ViT
+│   │   ├── train.py                   # Focal loss, Adam, early stopping, metrics, plots
+│   │   └── run_all.py                 # Benchmark & ablation sweep runner
+│   ├── predict.py                     # CLI batch predictor for trained run folders
+│   ├── notebooks/                     # Colab runner notebooks
+│   └── tests/                         # Synthetic data, model shape, and smoke-training tests
+├── ids_dashboard/                     # FastAPI backend + single-page HTML/JS dashboard
+│   ├── backend/                       # app.py (API + capture watcher + incident grouping), registry.py
+│   ├── frontend/                      # Shop Lab & Incidents, Live Demo, Analyze CSV, Model Results
+│   ├── models/                        # 34 pre-trained model bundles (model.pt, preprocessor.pkl, metrics.json)
+│   ├── demo_data/                     # Replay CSVs for Live Demo tab
+│   ├── scripts/make_demo_samples.py   # Generates test-split demo CSVs
+│   ├── Dockerfile & .dockerignore     # Public-safe container image (IDS_PUBLIC_DEMO=1)
+│   ├── DEPLOY.md                      # Hugging Face Spaces, Render, and Railway guide
+│   ├── README.md                      # Dashboard-specific API & run reference
+│   └── tests/test_api.py              # Dashboard API & incident tests
+├── badminton_shop/                    # Isolated Docker Compose lab
+│   ├── docker-compose.yml             # shop + capture + attack-profiled attacker (internal: true)
+│   ├── app/main.py                    # FastAPI badminton store
+│   ├── lab_attacks/run_lab_attack.py  # nmap, hping3, slowhttptest, hydra, benign (refuses != 172.28.0.0/24)
+│   └── tests/test_shop.py             # Storefront unit tests
+└── flow_capture/                      # PCAP -> NF-CSE-CIC-IDS2018-v2 converter
+    ├── pcap_to_nfv2.py                # Exact 43 non-label columns of NF-CSE-CIC-IDS2018-v2
+    ├── live_capture.py                # Rotating tcpdump -> JSONL sidecar loop
+    ├── forward_flows.py               # Optional host-side HTTP forwarder to POST /api/ingest
+    ├── compare_with_training.py       # Feature-range check vs NF-CSE-CIC-IDS2018 training data
+    ├── SCHEMA_ANALYSIS.md             # Schema mapping & nDPI/L7_PROTO gap analysis
+    └── tests/test_pcap_to_nfv2.py     # Synthetic PCAP extraction tests
 ```
 
-### 2.1 Training pipeline
-Reads the datasets directly from Google Drive (zips are read in place) and trains any combination of dataset, task and model.
-Large datasets are sampled with a uniform per-class sample (`--cap_per_class`) instead of being loaded whole.
-Each run writes a **run folder**:
+---
 
-| File | Purpose |
-|---|---|
-| `model.pt` | best weights (best validation macro-F1) |
-| `preprocessor.pkl` | fitted preprocessing (one-hot vocabulary, scaling, matrix size) |
-| `metrics.json`, `per_class.csv`, `history.csv` | results and settings |
-| `confusion_matrix.png`, `loss_curve.png` | plots |
+## 3. Quick Start — Full Live Lab (Local Machine with Docker)
 
-`runs/summary.csv` collects one row per run, and finished runs are skipped on re-run (`--force` redoes them).
+Because the repository already includes all **34 trained models** and **4 demo CSVs**, anyone cloning this repo can run the complete live lab immediately without downloading datasets or retraining.
 
-### 2.2 Dashboard
-* **Live Demo**: replays real test-set flows through the model as simulated live traffic, with a status banner (NORMAL / ELEVATED / UNDER ATTACK),
-  live counters, threats-by-type chart, threat-rate timeline and an "Attack burst" button.
-* **Analyze CSV**: upload a file of flows, get a verdict per flow, a class distribution and a CSV export.
-* **Model Results**: metrics, comparison against the baselines and ablations, confusion matrix, loss curve and per-class table.
-* **Mock mode** (`IDS_MOCK=1`) previews the whole UI before any model is trained. Its predictions are fake and it says so.
+### Prerequisites
+- Python 3.11+ (3.12 recommended)
+- Docker Desktop / Docker Engine with `docker compose`
+
+### Step 1: Clone and install dashboard dependencies
+```bash
+git clone https://github.com/niteshredddy/intrusion-detection.git
+cd intrusion-detection/ids_dashboard
+
+python -m venv .venv
+# Windows PowerShell: .\.venv\Scripts\Activate.ps1
+# Linux/macOS:        source .venv/bin/activate
+
+pip install --index-url https://download.pytorch.org/whl/cpu torch
+pip install -r requirements.txt
+```
+
+### Step 2: Start the isolated Badminton Shop & Flow Capture containers
+In a new terminal from `badminton_shop/`:
+```bash
+cd ../badminton_shop
+docker compose up -d --build
+docker compose --profile attack build attacker
+```
+Verify both containers are running (`badminton_shop` healthy, `badminton_capture` running):
+```bash
+docker compose ps
+```
+
+### Step 3: Start the Dashboard
+From `ids_dashboard/` (with the virtual environment active):
+```bash
+uvicorn backend.app:app --host 127.0.0.1 --port 8000
+```
+Open **http://127.0.0.1:8000**.
+
+The **Shop Lab & Incidents** tab automatically:
+- Probes `badminton_shop` (`172.28.0.10:8080`) and displays the live ShuttleCourt product catalog.
+- Watches `badminton_shop/captured_flows/*.jsonl` and classifies captured NF-v2 flows with `nf_cse_cic_ids2018__multi__mtran__paper`.
+- Groups attack detections by `(src_ip, attack_type)` within the selected time window (`15 s` – `5 min`).
+
+*(Optional UI preview without real models: `IDS_MOCK=1 uvicorn backend.app:app --port 8000`.)*
+
+### Step 4: Generate Benign Shop Traffic & Isolated Lab Attacks
+You can click the action buttons directly in the **Shop Lab & Incidents** tab, or run them from `badminton_shop/`:
+```bash
+# 1. Normal browsing, login, cart, and checkout
+docker compose --profile attack run --rm attacker --mode benign --target 172.28.0.10 --rounds 10
+
+# 2. HTTP web-form brute force (Hydra)
+docker compose --profile attack run --rm attacker --mode bruteforce --target 172.28.0.10
+
+# 3. Slowloris DoS (slowhttptest)
+docker compose --profile attack run --rm attacker --mode slowloris --target 172.28.0.10
+
+# 4. Port scan (Nmap) and SYN flood (hping3)
+docker compose --profile attack run --rm attacker --mode scan --target 172.28.0.10
+docker compose --profile attack run --rm attacker --mode synflood --target 172.28.0.10
+```
+Wait 3–6 seconds after each run for the `tcpdump` rotation window to flush into the **Incidents** view.
+
+### Step 5: Stop the Lab
+```bash
+cd badminton_shop
+docker compose --profile attack down
+```
 
 ---
 
-## 3. Datasets
+## 4. Quick Start — Public Cloud Deployment (Dashboard Only, No Attack Lab)
 
-| Dataset | Used for | Notes |
-|---|---|---|
-| NSL-KDD | paper benchmark | 5 classes (Normal, DoS, Probe, R2L, U2R) |
-| UNSW-NB15 | paper benchmark | 10 classes |
-| CIC-DDoS 2019 | paper benchmark | DDoS attack types; sampled |
-| NF-BoT-IoT, NF-ToN-IoT, NF-UNSW-NB15, NF-CSE-CIC-IDS2018 | extension | NetFlow format with one shared schema; enables cross-dataset testing |
+For public presentations (e.g. **Render**), run the dashboard in **`IDS_PUBLIC_DEMO=1`** mode. This disables `POST /api/lab/action` (`403 Forbidden`), disables the local `badminton_shop` watcher/probing, and lands on **Live Demo (Replay)** so all 34 models, CSV analysis, and training results are safe to share publicly.
 
-`nf_all` combines the four NetFlow sets. With `--holdout`, it trains on three and tests on the fourth.
+### Deploy on Render (Free Web Service, Python 3)
+1. In Render Dashboard: **New + → Web Service** → connect `niteshredddy/intrusion-detection`.
+2. Configure:
+   - **Language**: `Python 3`
+   - **Branch**: `main`
+   - **Root Directory**: `ids_dashboard`
+   - **Build Command**:
+     ```bash
+     pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch && pip install --no-cache-dir -r requirements.txt
+     ```
+   - **Start Command**:
+     ```bash
+     uvicorn backend.app:app --host 0.0.0.0 --port $PORT
+     ```
+   - **Compute**: `Free` (`$0 / month`, `512 MB RAM`)
+   - **Environment Variables**: `IDS_PUBLIC_DEMO=1`, `IDS_WATCH_CAPTURES=0`
+   - **Advanced → Health Check Path**: `/api/health`
+
+See [ids_dashboard/DEPLOY.md](ids_dashboard/DEPLOY.md) for Docker / Hugging Face Spaces / Railway options.
 
 ---
 
-## 4. Quick start
+## 5. Training Models from Scratch (`ids_mtran_project/`)
 
-### Train (Colab)
-1. Open `ids_mtran_project/notebooks/colab_runner.ipynb` in Colab and set the runtime to GPU.
-2. Run it top to bottom. It mounts Drive, runs the tests, finds your data, and trains.
-3. Results are saved to `MyDrive/ids_mtran_runs/`.
+Place raw datasets (`KDDTrain+.txt`, `KDDTest+.txt`, `UNSW_NB15_*.csv`, `CSV-*.zip`, `NF-*.zip`) in `./data` (or Google Drive on Colab), then run from `ids_mtran_project/`:
 
-Or from a terminal:
 ```bash
 pip install -r requirements.txt
-python -m ids_mtran.train --dataset nsl_kdd --task multi --root ./data --epochs 30
-python -m ids_mtran.run_all --root ./data --suite main --datasets nsl_kdd unsw_nb15
+
+# Train single run
+python -m ids_mtran.train --dataset nsl_kdd --task multi --root ./data --epochs 50
+python -m ids_mtran.train --dataset nf_cse_cic_ids2018 --task multi --root ./data --cap_per_class 3000 --epochs 15
+
+# Run benchmark / ablation suites
+python -m ids_mtran.run_all --root ./data --suite main --datasets nsl_kdd unsw_nb15 cic_ddos2019
 python -m ids_mtran.run_all --root ./data --suite ablation --datasets nsl_kdd --tasks multi
-python -m ids_mtran.train --dataset nf_all --task binary --holdout nf_ton_iot --root ./data
+
+# Classify a CSV from the CLI
+python predict.py --run runs/nsl_kdd__multi__mtran__paper --csv flows.csv --out verdicts.csv
+
+# Export demo replay CSV for the dashboard
+cd ../ids_dashboard
+python scripts/make_demo_samples.py --dataset nf_cse_cic_ids2018 --root ../ids_mtran_project/data --cap_per_class 3000 --seed 42 --out demo_data
 ```
 
-### Run the dashboard (Antigravity / local)
+---
+
+## 6. Benchmark Results & Live Lab Findings
+
+### A. Trained Models (`ids_dashboard/models/*/metrics.json`)
+
+| Dataset | Task | Split | Model | Epochs | Accuracy | Precision | Recall | Macro-F1 | FPS |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|
+| `nsl_kdd` | binary | `paper` | `mtran` | 50 | 0.9934 | 0.9934 | 0.9930 | 0.9932 | 165.5 |
+| `nsl_kdd` | multi | `paper` | `mtran` | 50 | 0.9911 | 0.8909 | 0.9599 | 0.9206 | 186.3 |
+| `nsl_kdd` | multi | `official` | `mtran` | 26 | 0.7677 | 0.7634 | 0.6326 | 0.6607 | 175.3 |
+| `unsw_nb15` | binary | `paper` | `mtran` | 49 | 0.9468 | 0.9635 | 0.9582 | 0.9608 | 184.6 |
+| `unsw_nb15` | multi | `paper` | `mtran` | 31 | 0.7844 | 0.6169 | 0.6469 | 0.5887 | 136.4 |
+| `cic_ddos2019` | binary | `paper` | `mtran` | 34 | 0.9999 | 1.0000 | 0.9999 | 0.9999 | 172.8 |
+| `cic_ddos2019` | multi | `paper` | `mtran` | 10 | 0.6720 | 0.6833 | 0.6926 | 0.6297 | 55.4 |
+| `nf_cse_cic_ids2018` | binary | `paper` | `mtran` | 9 | 0.9353 | 0.9988 | 0.9309 | 0.9637 | 151.2 |
+| `nf_cse_cic_ids2018` | multi | `paper` | `mtran` | 15 | 0.8679 | 0.8369 | 0.7966 | 0.7892 | 148.5 |
+
+All baseline (`cnn`, `rnn`, `lstm`, `vit`) and NSL-KDD ablation (`mtran_p1`, `mtran_p2`, `mtran_p3`, `mtran_concat`) bundles are also included and viewable in the **Model Results** tab.
+
+### B. Live Docker Shop Lab Evaluation (`nf_cse_cic_ids2018__multi__mtran__paper`)
+
+Measured directly from captured traffic inside `badminton_lab_net` (`172.28.0.50` → `172.28.0.10:8080`):
+
+| Scenario | Tool | Captured Flows | Flagged Attack | Predicted Labels | Honest Explanation of Misses |
+|---|---|---:|---:|---|---|
+| **Benign shop** | `urllib` (10 rounds) | 49 | 0 (0.0%) | `Benign`: 49 | 0 false positives on normal browsing/cart/checkout. |
+| **Brute Force Login** | `hydra` | 151 | 150 (99.3%) | `Infilteration`: 150, `Benign`: 1 | Flagged at 99.3% (mean conf `0.990`), mapped to `Infilteration` on port 8080. |
+| **Slowloris DoS** | `slowhttptest` (12 s) | 1,559 | 1,404 (90.1%) | `SSH-Bruteforce`: 744, `Infilteration`: 660, `Benign`: 155 | High attack detection (90.1%), but 3 s `tcpdump` rotation chops 12 s connections and port `8080` differs from port `80` training flows. |
+| **Port Scan** | `nmap -sT` | 58 | 1 (1.7%) | `Benign`: 57, `Infilteration`: 1 | `NF-CSE-CIC-IDS2018` has no `PortScan`/`Probe` class among its 15 labels. |
+| **SYN Flood** | `hping3 -S -c 400` | 395 | 1 (0.3%) | `Benign`: 394, `Infilteration`: 1 | `NF-CSE-CIC-IDS2018` flood classes are HTTP/UDP floods (`HOIC`/`LOIC`/`Hulk`), not raw half-open TCP SYNs. |
+
+---
+
+## 7. Automated Tests
+
+Run all **24** automated tests from the repository root:
 ```bash
-cd ids_dashboard
-pip install -r requirements.txt
-IDS_MOCK=1 uvicorn backend.app:app --port 8000     # UI preview with fake predictions
-# real models: copy run folders into models/, demo CSVs into demo_data/, then
-uvicorn backend.app:app --port 8000                # open http://localhost:8000
+pytest -v ids_dashboard/tests/test_api.py badminton_shop/tests/test_shop.py flow_capture/tests/test_pcap_to_nfv2.py badminton_shop/lab_attacks/tests/test_target_guard.py
 ```
-Create demo traffic once per dataset (in Colab, where the data is):
+
+And run the training pipeline synthetic tests from `ids_mtran_project/`:
 ```bash
-python scripts/make_demo_samples.py --dataset nsl_kdd --root /content/data --out demo_data
+python tests/test_data.py
+python tests/test_model.py
 ```
 
 ---
 
-## 5. Models compared
+## 8. Limitations & Security Notes
 
-`mtran` (full), `mtran_p1 / p2 / p3` (single-branch ablation), `mtran_concat` (three branches without CFE),
-and the baselines `cnn`, `rnn`, `lstm`, `vit` (single-scale Transformer).
-
-Metrics: accuracy, precision, recall, F1, per-class results, confusion matrix, inference speed (FPS) and parameter count.
-
----
-
-## 6. Results
-
-*Fill this in from `runs/summary.csv` after training.*
-
-| Dataset | Task | Split | Accuracy | Precision | Recall | F1 |
-|---|---|---|---|---|---|---|
-| NSL-KDD | binary | paper | | | | |
-| NSL-KDD | multi | paper | | | | |
-| NSL-KDD | multi | official | | | | |
-| UNSW-NB15 | multi | paper | | | | |
-| CIC-DDoS 2019 | multi | paper | | | | |
-
-The paper reports above 99% accuracy on its three datasets. Compare honestly and explain any gap.
-
----
-
-## 7. Important notes and limitations
-
-* **The split matters.** The paper's sample counts match NSL-KDD train and test merged and the UNSW-NB15 training file only, so its results most likely come from a random split.
-  `--split paper` (default) does the same. `--split official` uses the datasets' own train and test files, which is much harder.
-  Report both.
-* **Not everything is specified in the paper.** Patch sizes, embedding size, number of heads and the focal-loss settings are my choices, so your numbers won't match the paper exactly.
-* **3σ clipping can hurt** on heavy-tailed traffic features. Compare `--outlier clip` with `--outlier none`.
-* **Large datasets are sampled and rebalanced**, so binary results on them are not on the natural class ratio.
-* **Ports can leak the label.** IPs, flow IDs and timestamps are always dropped; `--drop_ports` also drops port columns.
-* **Flow features, not packets.** The model classifies flow records. Capturing live traffic needs a flow extractor (for example CICFlowMeter) in front of it. The dashboard demo replays recorded flows.
-* **One model per dataset.** The datasets have different columns, so an uploaded CSV must match the selected model's dataset.
-* **Attack names come from training labels.** The model can only name attacks it was trained on.
-* **Content-level attacks** such as SQL injection and XSS are mostly invisible in flow features. Detecting them needs a request-level detector.
-* **Security of the dashboard.** `preprocessor.pkl` is a Python pickle, so load only bundles you trained yourself. There is no authentication; don't expose it to the internet.
-
----
-
-## 8. Status and roadmap
-
-| Item | Status |
-|---|---|
-| Data loading and preprocessing for all seven datasets | Done, tested on synthetic data |
-| IDS-MTran model, baselines and ablations | Written; shape tests run on Colab |
-| Training, evaluation, plots, resume support | Done |
-| Colab notebook | Done |
-| Dashboard (API, live demo, CSV analysis, results) | Done; tested in mock mode only |
-| Training on the real datasets | In progress |
-| Results table and report | To do |
-| `predict.py` (classify a CSV from the command line) | To do |
-| Badminton e-commerce demo site with live attack detection | Planned (see below) |
-
-### Planned: attack detection for a live web shop
-A small badminton shop is built in an isolated lab. Its traffic is captured and converted to flows. The model classifies each flow, and the dashboard groups
-detections from the same source into an incident ("Slowloris-type attack from 10.0.0.5, 1,200 flows in 30 seconds"). Attacks for the demo are generated only in that isolated lab, against the shop you own.
-NF-CSE-CIC-IDS2018 is the most relevant training set because it contains web-oriented attacks. An optional second detector for SQL injection and XSS would read the request content.
-Expect lower accuracy on the shop's own traffic than on the benchmark datasets, and measure it.
+* **Flow features, not HTTP payloads**: IDS-MTran inspects flow statistics, not request bodies. Content-level attacks (SQL injection, XSS) require an HTTP-layer WAF/detector (`SQL Injection` test recall is `0.38`, `Brute Force -XSS` is `0.13` in the NF-CSE-CIC-IDS2018 bundle).
+* **`L7_PROTO` approximation**: [pcap_to_nfv2.py](flow_capture/pcap_to_nfv2.py) estimates `L7_PROTO` from ports/HTTP prefixes instead of nDPI (`SCHEMA_ANALYSIS.md`).
+* **Split difficulty**: `--split paper` uses a random stratified split (matching the paper's sample counts), whereas `--split official` tests on unseen attack distributions (e.g. NSL-KDD `KDDTest+`: `76.77%` vs `99.11%`).
+* **Pickle & lab isolation**: `preprocessor.pkl` uses Python `pickle`—only load bundles you trained yourself. Never expose `badminton_shop`, `badminton_attacker`, or an unauthenticated local dashboard to the public internet.
 
 ---
 
 ## 9. Reference
 
-Xi, C., Wang, H. & Wang, X. A novel multi-scale network intrusion detection model with transformer. *Sci. Rep.* **14**, 23239 (2024).
-https://doi.org/10.1038/s41598-024-74214-w
+Xi, C., Wang, H. & Wang, X. *A novel multi-scale network intrusion detection model with transformer.* **Scientific Reports** **14**, 23239 (2024). https://doi.org/10.1038/s41598-024-74214-w
