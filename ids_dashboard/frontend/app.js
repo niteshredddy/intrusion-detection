@@ -1,9 +1,9 @@
 /* IDS-MTran dashboard – plain JS, no build step. */
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
-const ATK_COLORS = ['#f85149', '#f0883e', '#bc8cff', '#58a6ff', '#d29922', '#39c5cf', '#db61a2', '#ffa657', '#a5d6ff', '#e3b341', '#ff7b72', '#7d8cff'];
+const ATK_COLORS = ['#f85149', '#f0883e', '#bc8cff', '#58a6ff', '#d29922', '#39c5cf', '#db61a2', '#ffa657', '#a5d6ff', '#e3b341', '#ff7b72', '#7d8cff', '#f778ba'];
 const isNormal = n => /^(normal|benign)$/i.test(String(n));
-const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const pct = (v, d = 1) => (v == null ? '–' : (v * 100).toFixed(d) + '%');
 const fmt = v => (v == null ? '–' : Number(v).toLocaleString());
 
@@ -11,13 +11,19 @@ let models = [], cur = null, es = null, running = false, burstTimer = null;
 let st = fresh(), charts = {}, lastRows = [];
 function fresh() { return {n: 0, normal: 0, threats: 0, correct: 0, labelled: 0, conf: 0, byType: {}, recent: [], bucket: {n: 0, t: 0}, line: []}; }
 
-function colorFor(name) {
+function colorFor(name, classList) {
   if (isNormal(name)) return '#3fb950';
-  const atk = (cur ? cur.classes : []).filter(c => !isNormal(c));
-  const i = atk.indexOf(name);
-  return ATK_COLORS[(i < 0 ? 0 : i) % ATK_COLORS.length];
+  const list = classList || (cur ? cur.classes : []);
+  const atk = list.filter(c => !isNormal(c));
+  let i = atk.indexOf(name);
+  if (i < 0) {
+    let h = 0;
+    for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    i = h;
+  }
+  return ATK_COLORS[i % ATK_COLORS.length];
 }
-const badge = n => `<span class="badge" style="background:${colorFor(n)}22;color:${colorFor(n)};border:1px solid ${colorFor(n)}66">${esc(n)}</span>`;
+const badge = (n, cls) => `<span class="badge" style="background:${colorFor(n, cls)}22;color:${colorFor(n, cls)};border:1px solid ${colorFor(n, cls)}66">${esc(n)}</span>`;
 const flowText = p => esc(Object.entries(p || {}).map(([k, v]) => `${k}=${v}`).join('  '));
 const confBar = c => `<span class="confbar"><i style="width:${(c * 100).toFixed(0)}%"></i></span>${(c * 100).toFixed(1)}%`;
 
@@ -34,14 +40,18 @@ async function init() {
   sel.onchange = () => setModel(sel.value);
   setModel(sel.value);
   initCharts();
+  await Promise.all([loadLabStatus(), loadIncidents()]);
   setInterval(tick, 1000);
   setInterval(render, 400);
   setInterval(() => {
+    loadLabStatus();
     if (!$('#tab-incidents').classList.contains('hidden') && $('#incAuto').checked) loadIncidents();
   }, 2000);
 }
+
 function setModel(id) {
   cur = models.find(m => m.id === id);
+  if (!cur) return;
   $('#modelInfo').textContent = cur.mock ? 'mock' : `${cur.classes.length} classes · ${pct(cur.accuracy, 2)} acc`;
   stop(); st = fresh(); render(); $('#feed tbody').innerHTML = '';
   if (cur && !cur.has_demo) showMsg('#liveMsg', `No demo data for ${cur.dataset}. Create it with scripts/make_demo_samples.py (see README) to enable the live demo.`);
@@ -56,7 +66,7 @@ $$('.tab').forEach(b => b.onclick = () => {
   $$('.tab').forEach(x => x.classList.toggle('active', x === b));
   $$('.tabpane').forEach(p => p.classList.toggle('hidden', p.id !== 'tab-' + b.dataset.tab));
   if (b.dataset.tab === 'results') loadResults();
-  if (b.dataset.tab === 'incidents') loadIncidents();
+  if (b.dataset.tab === 'incidents') { loadLabStatus(); loadIncidents(); }
 });
 
 /* ---------------- charts ---------------- */
@@ -67,6 +77,19 @@ function initCharts() {
     options: {indexAxis: 'y', maintainAspectRatio: false, animation: false, plugins: {legend: {display: false}}, scales: {x: {beginAtZero: true, ticks: {precision: 0}}}}});
   charts.line = new Chart($('#chLine'), {type: 'line', data: {labels: [], datasets: [{data: [], borderColor: '#f85149', backgroundColor: 'rgba(248,81,73,.15)', fill: true, tension: .3, pointRadius: 0}]},
     options: {maintainAspectRatio: false, animation: false, plugins: {legend: {display: false}}, scales: {y: {min: 0, max: 100, title: {display: true, text: '% flagged'}}, x: {display: false}}}});
+  charts.incType = new Chart($('#chIncType'), {type: 'bar', data: {labels: [], datasets: [{data: [], backgroundColor: []}]},
+    options: {indexAxis: 'y', maintainAspectRatio: false, animation: false, plugins: {legend: {display: false}}, scales: {x: {beginAtZero: true, ticks: {precision: 0}}}}});
+  charts.incLine = new Chart($('#chIncLine'), {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        {label: 'Normal', data: [], borderColor: '#3fb950', backgroundColor: 'rgba(63,185,80,.12)', fill: true, tension: .25, pointRadius: 2},
+        {label: 'Attack', data: [], borderColor: '#f85149', backgroundColor: 'rgba(248,81,73,.18)', fill: true, tension: .25, pointRadius: 2}
+      ]
+    },
+    options: {maintainAspectRatio: false, animation: false, scales: {y: {beginAtZero: true, ticks: {precision: 0}}}}
+  });
 }
 
 /* ---------------- live demo ---------------- */
@@ -113,7 +136,7 @@ function addRow(ev) {
   tb.prepend(tr);
   while (tb.rows.length > 14) tb.deleteRow(-1);
 }
-function tick() {                       // 1-second buckets for the threat-rate line
+function tick() {
   if (!running && st.bucket.n === 0) return;
   st.line.push(st.bucket.n ? Math.round(100 * st.bucket.t / st.bucket.n) : 0);
   if (st.line.length > 60) st.line.shift();
@@ -221,7 +244,55 @@ async function loadResults() {
   }
 }
 
-/* ---------------- incidents ---------------- */
+/* ---------------- shop lab & incidents ---------------- */
+async function loadLabStatus() {
+  try {
+    const r = await fetch('/api/lab/status');
+    if (!r.ok) return;
+    const d = await r.json();
+    const pill = $('#shopPill'), link = $('#shopLink'), btn = $('#shopBrowseBtn');
+    if (d.shop.online) {
+      pill.className = 'pill ok';
+      pill.textContent = `🏸 Shop Online (${d.shop.products.length} items · internal lab)`;
+      if (d.shop.url) {
+        link.href = d.shop.url; link.classList.remove('hidden');
+        btn.href = d.shop.url; btn.classList.remove('hidden');
+      } else {
+        link.classList.add('hidden');
+        btn.classList.add('hidden');
+      }
+      $('#pipeShopTitle').textContent = '🏸 ShuttleCourt Shop (Online)';
+      $('#shopCatalog').innerHTML = d.shop.products.map(p =>
+        `<div class="shop-item"><div class="cat">${esc(p.category)}</div><div class="name">${esc(p.name)}</div><div class="pr">$${Number(p.price).toFixed(2)} <small>· ${p.stock} left</small></div></div>`
+      ).join('') || '<span class="muted">No products returned.</span>';
+    } else {
+      pill.className = 'pill off';
+      pill.textContent = '🏸 Shop Offline';
+      link.classList.add('hidden');
+      btn.classList.add('hidden');
+      $('#pipeShopTitle').textContent = '🏸 ShuttleCourt Shop (Offline)';
+      $('#shopCatalog').innerHTML = '<span class="muted">Start the Docker lab (<code>cd badminton_shop; docker compose up -d</code>) to connect the storefront and live packet capture.</span>';
+    }
+    const cap = d.capture;
+    $('#pipeCapSub').textContent = cap.files_ingested
+      ? `${cap.files_ingested} file(s) ingested${cap.pending_files ? `, ${cap.pending_files} queued` : ''}`
+      : (cap.pending_files ? `${cap.pending_files} pending` : 'watching captured_flows/');
+
+    const act = d.attacker;
+    $$('.lab-act').forEach(b => b.disabled = !!act.running || !d.shop.online);
+    if (act.running) {
+      $('#labActStatus').textContent = `Running '${act.action}' inside badminton_lab_net against ${act.target}…`;
+    } else if (act.action) {
+      const doneAt = act.finished_at ? new Date(act.finished_at * 1000).toLocaleTimeString() : '';
+      $('#labActStatus').textContent = `Last lab run: '${act.action}' vs ${act.target} (exit ${act.last_rc}${doneAt ? ' at ' + doneAt : ''})`;
+    } else {
+      $('#labActStatus').textContent = d.shop.online
+        ? 'Lab ready. Click a button above to generate benign traffic or run an isolated attack inside 172.28.0.0/24.'
+        : 'Waiting for badminton_shop Docker container (172.28.0.10:8080).';
+    }
+  } catch (_e) { /* ignore transient poll errors */ }
+}
+
 async function loadIncidents() {
   hideMsg('#incMsg');
   const w = $('#incWindow') ? $('#incWindow').value : 60;
@@ -229,37 +300,127 @@ async function loadIncidents() {
     const r = await fetch(`/api/incidents?window_sec=${encodeURIComponent(w)}`);
     if (!r.ok) throw new Error(r.statusText);
     const d = await r.json();
+    const im = d.ingest_model || {};
+    const atkCls = im.attack_classes || [];
+
+    $('#ingestModelPill').textContent = `Ingest model: ${im.id || 'none'}${im.mock ? ' (MOCK)' : ''}`;
+    $('#pipeIngestSub').textContent = `${fmt(d.stored_flows)} flow(s) classified`;
+
+    const warn = $('#incWarn');
+    if (d.last_error) {
+      warn.textContent = d.last_error;
+      warn.classList.remove('hidden');
+    } else if (im.dataset && im.dataset !== 'nf_cse_cic_ids2018' && im.dataset !== 'nf_all' && !im.mock) {
+      warn.textContent = `Active ingest model is '${im.id}' (${im.dataset}). Live shop capture produces NF-CSE-CIC-IDS2018-v2 flows; copy an nf_cse_cic_ids2018 bundle into ids_dashboard/models/ for live shop classification.`;
+      warn.classList.remove('hidden');
+    } else {
+      warn.classList.add('hidden');
+    }
+
+    // Status banner
+    const box = $('#incStatus'), sTitle = $('#incStatusTitle'), sSub = $('#incStatusSub');
+    if (!d.stored_flows) {
+      box.className = 'status idle'; sTitle.textContent = 'MONITORING BADMINTON SHOP';
+      sSub.textContent = 'No flows ingested yet — browse the shop or trigger a lab scenario above.';
+    } else if (d.incident_count > 0) {
+      const latest = d.incidents[0];
+      box.className = 'status bad';
+      sTitle.textContent = `UNDER ATTACK · ${latest.attack_type}`;
+      sSub.textContent = `${d.incident_count} grouped incident(s) · latest: ${latest.summary}`;
+    } else {
+      box.className = 'status ok'; sTitle.textContent = 'NORMAL SHOP TRAFFIC';
+      sSub.textContent = `${fmt(d.normal_flows)} benign flow(s) observed — no attacks detected.`;
+    }
+
+    // Detectable attack-types strip
+    const byType = d.by_type || {};
+    const allTypes = [...new Set([...atkCls, ...Object.keys(byType)])];
+    $('#atkStrip').innerHTML = allTypes.length
+      ? allTypes.map(t => {
+          const cnt = byType[t] || 0;
+          const col = colorFor(t, im.classes);
+          const style = cnt > 0 ? `style="border-color:${col};background:${col}22"` : '';
+          return `<span class="atk-chip ${cnt > 0 ? 'active' : ''}" ${style}><span style="color:${col}">●</span>${esc(t)}<b>${fmt(cnt)}</b></span>`;
+        }).join('')
+      : '<span class="muted">No attack classes reported by active model.</span>';
+
     $('#iTotal').textContent = fmt(d.stored_flows);
     $('#iNorm').textContent = fmt(d.normal_flows);
     $('#iAtk').textContent = fmt(d.attack_flows);
     $('#iCount').textContent = fmt(d.incident_count);
+    $('#iTop').textContent = d.top_attack || 'None';
+    $('#iConf').textContent = d.avg_confidence == null ? '–' : pct(d.avg_confidence);
+
+    if (charts.incType) {
+      const ent = Object.entries(byType).sort((a, b) => b[1] - a[1]);
+      charts.incType.data.labels = ent.length ? ent.map(e => e[0]) : ['No attacks detected'];
+      charts.incType.data.datasets[0].data = ent.length ? ent.map(e => e[1]) : [0];
+      charts.incType.data.datasets[0].backgroundColor = ent.length ? ent.map(e => colorFor(e[0], im.classes)) : ['#30363d'];
+      charts.incType.update('none');
+    }
+    if (charts.incLine) {
+      const tl = d.timeline || [];
+      charts.incLine.data.labels = tl.map(pt => new Date(pt.ts * 1000).toLocaleTimeString());
+      charts.incLine.data.datasets[0].data = tl.map(pt => pt.normal);
+      charts.incLine.data.datasets[1].data = tl.map(pt => pt.attack);
+      charts.incLine.update('none');
+    }
+
+    const cards = $('#incCards');
+    cards.innerHTML = d.incidents.slice(0, 6).map(inc => {
+      const t = new Date(inc.start_ts * 1000).toLocaleTimeString();
+      const dur = inc.duration_s >= 1 || inc.duration_s === 0 ? `${Math.round(inc.duration_s)} s` : `${inc.duration_s.toFixed(1)} s`;
+      const col = colorFor(inc.attack_type, im.classes);
+      return `<div class="inc-card" style="border-left-color:${col}">
+        <div class="inc-card-top">${badge(inc.attack_type, im.classes)}${inc.mock ? '<span class="pill">MOCK</span>' : ''}<span>${confBar(inc.confidence)}</span></div>
+        <div style="font-size:13px">${esc(inc.summary)}</div>
+        <div class="inc-card-meta"><span>Source: <code>${esc(inc.src_ip)}</code></span><span>Started: ${t}</span><span>${fmt(inc.count)} flows / ${dur}</span></div>
+      </div>`;
+    }).join('');
+
     const tb = $('#incTable tbody');
     if (!d.incidents.length) {
-      tb.innerHTML = '<tr><td colspan="7" class="muted">No incidents yet. Ingest flows via <code>POST /api/ingest</code> or run the lab flow forwarder.</td></tr>';
+      tb.innerHTML = '<tr><td colspan="7" class="muted">No incidents yet. Browse the badminton shop or run a lab scenario above.</td></tr>';
     } else {
       tb.innerHTML = d.incidents.map(inc => {
         const t = new Date(inc.start_ts * 1000).toLocaleTimeString();
         const dur = inc.duration_s >= 1 || inc.duration_s === 0 ? `${Math.round(inc.duration_s)} s` : `${inc.duration_s.toFixed(1)} s`;
         const mockTag = inc.mock ? ' <span class="pill">MOCK</span>' : '';
-        return `<tr class="threat"><td>${badge(inc.attack_type)}${mockTag}</td><td><code>${esc(inc.src_ip)}</code></td><td>${t}</td><td><b>${fmt(inc.count)}</b></td><td>${dur}</td><td>${confBar(inc.confidence)}</td><td>${esc(inc.summary)}</td></tr>`;
+        return `<tr class="threat"><td>${badge(inc.attack_type, im.classes)}${mockTag}</td><td><code>${esc(inc.src_ip)}</code></td><td>${t}</td><td><b>${fmt(inc.count)}</b></td><td>${dur}</td><td>${confBar(inc.confidence)}</td><td>${esc(inc.summary)}</td></tr>`;
       }).join('');
     }
+
     const ftb = $('#incFlows tbody');
     if (!d.recent_flows.length) {
-      ftb.innerHTML = '<tr><td colspan="4" class="muted">No flows ingested yet.</td></tr>';
+      ftb.innerHTML = '<tr><td colspan="5" class="muted">No flows ingested yet.</td></tr>';
     } else {
       ftb.innerHTML = d.recent_flows.map(f => {
         const t = new Date(f.ts * 1000).toLocaleTimeString();
         const ep = f.dst_ip ? `${esc(f.src_ip)} → ${esc(f.dst_ip)}${f.dst_port ? ':' + esc(f.dst_port) : ''}` : esc(f.src_ip);
-        return `<tr class="${f.attack ? 'threat' : ''}"><td>${t}</td><td><code>${ep}</code></td><td>${badge(f.pred)}</td><td>${confBar(f.conf)}</td></tr>`;
+        const bytesTxt = (f.in_bytes != null || f.out_bytes != null) ? `${fmt(f.in_bytes ?? 0)} / ${fmt(f.out_bytes ?? 0)}` : '–';
+        return `<tr class="${f.attack ? 'threat' : ''}"><td>${t}</td><td><code>${ep}</code></td><td>${bytesTxt}</td><td>${badge(f.pred, im.classes)}</td><td>${confBar(f.conf)}</td></tr>`;
       }).join('');
     }
   } catch (e) {
     showMsg('#incMsg', 'Error loading incidents: ' + e.message);
   }
 }
+
+$$('.lab-act').forEach(btn => btn.onclick = async () => {
+  const mode = btn.dataset.mode;
+  hideMsg('#incMsg');
+  try {
+    const r = await fetch('/api/lab/action', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action: mode})});
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || r.statusText);
+    loadLabStatus();
+  } catch (e) {
+    showMsg('#incMsg', 'Lab action failed: ' + e.message);
+  }
+});
+
 $('#incWindow').onchange = loadIncidents;
-$('#btnIncRefresh').onclick = loadIncidents;
+$('#btnIncRefresh').onclick = () => { loadLabStatus(); loadIncidents(); };
 $('#btnIncClear').onclick = async () => {
   await fetch('/api/ingest/clear', {method: 'POST'});
   loadIncidents();

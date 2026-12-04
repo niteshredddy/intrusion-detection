@@ -203,3 +203,16 @@ def test_incidents_grouping(client: TestClient, mock_model_id: str, monkeypatch)
     assert client.post("/api/ingest/clear").status_code == 200
 
 
+def test_lab_status_and_action_validation(client: TestClient):
+    r = client.get("/api/lab/status")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["shop"]["target_ip"] == "172.28.0.10"
+    assert body["shop"]["subnet"] == "172.28.0.0/24"
+    assert "ingest_model" in body
+
+    bad = client.post("/api/lab/action", json={"action": "arbitrary_cmd"})
+    assert bad.status_code == 400
+
+
+

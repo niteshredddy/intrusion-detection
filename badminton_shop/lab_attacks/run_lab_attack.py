@@ -145,6 +145,7 @@ def run_bruteforce(ip: str, port: int, wordlist: Path) -> int:
     return _run_tool(
         [
             "hydra",
+            "-I",
             "-l",
             "alice",
             "-P",

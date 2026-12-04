@@ -279,7 +279,7 @@ def login_submit(
             <button class="btn" type="submit">Login</button>
           </form>
         </div>"""
-        return _attach_cookie(HTMLResponse(_layout("Login", sess, body), status_code=401), sid, is_new)
+        return _attach_cookie(HTMLResponse(_layout("Login", sess, body), status_code=200), sid, is_new)
 
     sess["user"] = username.strip()
     if wants_json:

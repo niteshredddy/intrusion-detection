@@ -9,11 +9,8 @@ services:
         ipv4_address: 172.28.0.10
     expose:
       - "8080"
-    # No host port mapping by default so nothing in the lab is reachable
-    # from outside the machine. For local-only browser preview, you may
-    # temporarily add:
-    # ports:
-    #   - "127.0.0.1:8080:8080"
+    # No host port mapping: badminton_lab_net is internal-only so nothing in the
+    # lab is reachable from outside the machine (or even from outside Docker).
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')"]
       interval: 5s

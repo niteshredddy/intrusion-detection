@@ -27,9 +27,18 @@ def test_storefront_products_cart_and_login():
     assert r.status_code == 200
     assert len(r.json()["products"]) >= 1
 
-    # Invalid login returns 401
+    # Invalid form login returns 200 with error text (standard HTML form for Hydra http-post-form)
     bad = client.post("/login", data={"username": "alice", "password": "wrong"}, follow_redirects=False)
-    assert bad.status_code == 401
+    assert bad.status_code == 200
+    assert "Invalid username or password" in bad.text
+
+    # Invalid JSON login returns 401
+    bad_json = client.post(
+        "/login",
+        data={"username": "alice", "password": "wrong"},
+        headers={"Accept": "application/json"},
+    )
+    assert bad_json.status_code == 401
 
     # Valid login sets session and redirects
     ok = client.post("/login", data={"username": "alice", "password": "badminton123"}, follow_redirects=False)

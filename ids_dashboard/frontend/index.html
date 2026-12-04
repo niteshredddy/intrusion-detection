@@ -3,14 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>IDS-MTran · Network Threat Monitor</title>
+<title>IDS-MTran · Badminton Shop Lab &amp; Threat Monitor</title>
 <link rel="stylesheet" href="style.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 </head>
 <body>
 <header>
-  <div class="brand"><span class="logo">⛨</span><div><h1>IDS-MTran</h1><small>Multi-scale Transformer · Network Threat Monitor</small></div></div>
+  <div class="brand"><span class="logo">⛨</span><div><h1>IDS-MTran</h1><small>Multi-scale Transformer · Badminton Shop Lab &amp; Network Threat Monitor</small></div></div>
   <div class="hdr-right">
+    <span id="shopPill" class="pill off">🏸 Shop: checking…</span>
+    <a id="shopLink" class="pill link hidden" href="http://127.0.0.1:8080" target="_blank" rel="noopener">Open Badminton Shop ↗</a>
     <label for="modelSel">Model</label>
     <select id="modelSel"></select>
     <span id="modelInfo" class="pill"></span>
@@ -19,15 +21,95 @@
 <div id="mockBanner" class="banner hidden">MOCK MODE — no trained models found in <code>models/</code>. Predictions are fake and only demonstrate the UI.</div>
 
 <nav>
-  <button class="tab active" data-tab="live">Live Demo</button>
-  <button class="tab" data-tab="incidents">Incidents</button>
+  <button class="tab active" data-tab="incidents">Shop Lab &amp; Incidents</button>
+  <button class="tab" data-tab="live">Live Demo (Replay)</button>
   <button class="tab" data-tab="analyze">Analyze CSV</button>
   <button class="tab" data-tab="results">Model Results</button>
 </nav>
 
 <main>
-<!-- ============ LIVE ============ -->
-<section id="tab-live" class="tabpane">
+<!-- ============ SHOP LAB & INCIDENTS ============ -->
+<section id="tab-incidents" class="tabpane">
+  <div id="incStatus" class="status idle"><span class="dot"></span><div><div id="incStatusTitle">MONITORING BADMINTON SHOP</div><small id="incStatusSub">Waiting for captured flows from the isolated lab</small></div></div>
+  <div id="incWarn" class="notice info hidden"></div>
+  <div id="incMsg" class="notice hidden"></div>
+
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+      <h3 style="margin:0">Isolated Badminton Shop Lab (<code>172.28.0.0/24</code>, internal-only)</h3>
+      <span id="ingestModelPill" class="pill">Ingest model: –</span>
+    </div>
+    <div class="pipeline">
+      <div class="pipe-node"><b>Attacker / Client</b><span>172.28.0.50 (lab_net)</span></div>
+      <span class="pipe-arrow">→</span>
+      <div class="pipe-node"><b id="pipeShopTitle">🏸 ShuttleCourt Shop</b><span id="pipeShopSub">172.28.0.10:8080</span></div>
+      <span class="pipe-arrow">→</span>
+      <div class="pipe-node"><b>PCAP → NF-v2 Capture</b><span id="pipeCapSub">waiting…</span></div>
+      <span class="pipe-arrow">→</span>
+      <div class="pipe-node"><b>IDS-MTran Ingest</b><span id="pipeIngestSub">0 flows</span></div>
+    </div>
+    <div class="controls">
+      <button class="btn good lab-act" data-mode="benign">🛒 Benign Shop Traffic</button>
+      <button class="btn lab-act" data-mode="scan">🔍 Nmap Scan</button>
+      <button class="btn danger lab-act" data-mode="slowloris">🐌 Slowloris DoS</button>
+      <button class="btn danger lab-act" data-mode="bruteforce">🔑 Brute Force Login</button>
+      <button class="btn danger lab-act" data-mode="synflood">⚡ SYN Flood</button>
+      <label for="incWindow" style="margin-left:auto">Window</label>
+      <select id="incWindow">
+        <option value="15">15 s</option>
+        <option value="30">30 s</option>
+        <option value="60" selected>60 s</option>
+        <option value="300">5 min</option>
+      </select>
+      <label style="display:flex;align-items:center;gap:5px"><input id="incAuto" type="checkbox" checked> Auto (2s)</label>
+      <button id="btnIncRefresh" class="btn">Refresh</button>
+      <button id="btnIncClear" class="btn">Clear</button>
+    </div>
+    <div id="labActStatus" class="muted" style="margin-top:8px;font-size:12px"></div>
+  </div>
+
+  <div class="card">
+    <h3>Attack types detected by active ingest model</h3>
+    <div id="atkStrip" class="atk-strip"><span class="muted">Loading model classes…</span></div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><small>Ingested flows</small><b id="iTotal">0</b></div>
+    <div class="kpi"><small>Normal flows</small><b id="iNorm" class="g">0</b></div>
+    <div class="kpi"><small>Attack flows</small><b id="iAtk" class="r">0</b></div>
+    <div class="kpi"><small>Grouped incidents</small><b id="iCount">0</b></div>
+    <div class="kpi"><small>Top attack type</small><b id="iTop" class="small-val c">–</b></div>
+    <div class="kpi"><small>Avg confidence</small><b id="iConf">–</b></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card"><h3>Attack types detected (live shop)</h3><div class="chartbox"><canvas id="chIncType"></canvas></div></div>
+    <div class="card"><h3>Shop traffic timeline (normal vs attack)</h3><div class="chartbox"><canvas id="chIncLine"></canvas></div></div>
+  </div>
+
+  <div class="card">
+    <h3>Active Incidents (grouped by source IP &amp; attack type)</h3>
+    <div id="incCards" class="inc-cards"></div>
+    <div class="tablewrap short"><table id="incTable"><thead><tr><th>Attack type</th><th>Source IP</th><th>Start time</th><th>Flows</th><th>Duration</th><th>Confidence</th><th>Summary</th></tr></thead><tbody></tbody></table></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <h3 style="margin:0">🏸 ShuttleCourt Badminton Storefront</h3>
+        <a id="shopBrowseBtn" class="btn hidden" href="http://127.0.0.1:8080" target="_blank" rel="noopener">Browse &amp; Buy ↗</a>
+      </div>
+      <div id="shopCatalog" class="shop-grid"><span class="muted">Checking badminton_shop container…</span></div>
+    </div>
+    <div class="card">
+      <h3>Recent Captured Shop Flows</h3>
+      <div class="tablewrap short"><table id="incFlows"><thead><tr><th>Time</th><th>Source → Target</th><th>Bytes (In/Out)</th><th>Detected as</th><th>Confidence</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ LIVE REPLAY ============ -->
+<section id="tab-live" class="tabpane hidden">
   <div class="controls card">
     <button id="btnStart" class="btn primary">▶ Start</button>
     <button id="btnReset" class="btn">Reset</button>
@@ -55,37 +137,6 @@
   <div class="card">
     <h3>Live traffic feed</h3>
     <div class="tablewrap"><table id="feed"><thead><tr><th>Time</th><th>Flow</th><th>Detected as</th><th>Confidence</th><th>Ground truth</th><th></th></tr></thead><tbody></tbody></table></div>
-  </div>
-</section>
-
-<!-- ============ INCIDENTS ============ -->
-<section id="tab-incidents" class="tabpane hidden">
-  <div class="controls card">
-    <label for="incWindow">Grouping window</label>
-    <select id="incWindow">
-      <option value="15">15 seconds</option>
-      <option value="30">30 seconds</option>
-      <option value="60" selected>60 seconds</option>
-      <option value="300">5 minutes</option>
-    </select>
-    <label style="display:flex;align-items:center;gap:6px"><input id="incAuto" type="checkbox" checked> Auto-refresh (2s)</label>
-    <button id="btnIncRefresh" class="btn">Refresh</button>
-    <button id="btnIncClear" class="btn danger">Clear ingested</button>
-  </div>
-  <div id="incMsg" class="notice hidden"></div>
-  <div class="kpis">
-    <div class="kpi"><small>Ingested flows</small><b id="iTotal">0</b></div>
-    <div class="kpi"><small>Normal flows</small><b id="iNorm" class="g">0</b></div>
-    <div class="kpi"><small>Attack flows</small><b id="iAtk" class="r">0</b></div>
-    <div class="kpi"><small>Grouped incidents</small><b id="iCount">0</b></div>
-  </div>
-  <div class="card">
-    <h3>Detected Incidents (grouped by source IP &amp; time window)</h3>
-    <div class="tablewrap"><table id="incTable"><thead><tr><th>Attack type</th><th>Source</th><th>Start time</th><th>Flows</th><th>Duration</th><th>Confidence</th><th>Summary</th></tr></thead><tbody></tbody></table></div>
-  </div>
-  <div class="card">
-    <h3>Recent Ingested Shop Flows</h3>
-    <div class="tablewrap short"><table id="incFlows"><thead><tr><th>Time</th><th>Source → Target</th><th>Detected as</th><th>Confidence</th></tr></thead><tbody></tbody></table></div>
   </div>
 </section>
 

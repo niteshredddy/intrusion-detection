@@ -4,10 +4,15 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import os
 import random
+import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
 from collections import deque
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import numpy as np
@@ -20,14 +25,133 @@ from pydantic import BaseModel
 
 from .registry import Registry, is_benign, read_upload
 
-app = FastAPI(title="IDS-MTran Dashboard API")
-reg = Registry()
-FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
+ROOT_DIR = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = ROOT_DIR.parent
+FRONTEND = ROOT_DIR / "frontend"
+SHOP_DIR = PROJECT_ROOT / "badminton_shop"
+CAPTURED_FLOWS_DIR = SHOP_DIR / "captured_flows"
+SHOP_LOCAL_URL = os.environ.get("BADMINTON_SHOP_URL", "http://127.0.0.1:8080")
 ALLOWED_FILES = {"confusion_matrix.png", "loss_curve.png"}
+ALLOWED_LAB_ACTIONS = {"benign", "scan", "slowloris", "bruteforce", "synflood"}
 MAX_INGEST_STORE = 20000
+reg = Registry()
 _ingest_lock = threading.Lock()
 _ingest_events: deque[dict] = deque(maxlen=MAX_INGEST_STORE)
 _ingest_seq = 0
+_capture_status: dict = {"last_ingest_ts": None, "last_error": None, "files_ingested": 0}
+_lab_action_lock = threading.Lock()
+_lab_action_state: dict = {
+    "running": False,
+    "action": None,
+    "target": "172.28.0.10",
+    "started_at": None,
+    "finished_at": None,
+    "last_rc": None,
+    "last_output": "",
+}
+_watcher_stop = threading.Event()
+
+
+def _ingest_records_sync(b, flows: list[dict]) -> dict:
+    global _ingest_seq
+    df = pd.DataFrame(flows)
+    if not b.mock:
+        missing = [c for c in b.required_columns if c not in df.columns]
+        if missing:
+            raise ValueError(f"missing {len(missing)} required flow field(s), e.g. {missing[:10]}")
+    labels, conf = b.predict(df)
+    now = time.time()
+    counts: dict[str, int] = {}
+    stored: list[dict] = []
+    with _ingest_lock:
+        for i, row in enumerate(flows):
+            pred = labels[i]
+            cval = float(conf[i])
+            counts[pred] = counts.get(pred, 0) + 1
+            _ingest_seq += 1
+            ev = {
+                "seq": _ingest_seq,
+                "ts": _pick_ts(row, now),
+                "model": b.id,
+                "mock": bool(b.mock),
+                "src_ip": _pick_str(row, ("IPV4_SRC_ADDR", "Source IP", "src_ip"), "unknown"),
+                "dst_ip": _pick_str(row, ("IPV4_DST_ADDR", "Destination IP", "dst_ip"), ""),
+                "src_port": row.get("L4_SRC_PORT", row.get("Source Port", row.get("src_port"))),
+                "dst_port": row.get("L4_DST_PORT", row.get("Destination Port", row.get("dst_port"))),
+                "protocol": row.get("PROTOCOL", row.get("Protocol", row.get("protocol"))),
+                "in_bytes": row.get("IN_BYTES"),
+                "out_bytes": row.get("OUT_BYTES"),
+                "duration_ms": row.get("FLOW_DURATION_MILLISECONDS"),
+                "pred": pred,
+                "conf": cval,
+                "attack": not is_benign(pred),
+                "preview": preview(df.iloc[i]),
+            }
+            _ingest_events.append(ev)
+            stored.append(ev)
+        total_stored = len(_ingest_events)
+    n_att = sum(v for k, v in counts.items() if not is_benign(k))
+    return {
+        "model": b.id,
+        "mock": bool(b.mock),
+        "n": len(stored),
+        "counts": counts,
+        "attacks": n_att,
+        "attack_rate": n_att / max(len(stored), 1),
+        "stored_total": total_stored,
+        "detections": stored[-100:],
+    }
+
+
+def _capture_watcher_loop():
+    """Consume live NF-v2 JSONL flow files written by the badminton_capture container."""
+    while not _watcher_stop.is_set():
+        try:
+            if CAPTURED_FLOWS_DIR.exists():
+                files = sorted(f for f in CAPTURED_FLOWS_DIR.glob("*.jsonl") if not f.name.startswith("."))
+                for f in files:
+                    if _watcher_stop.is_set():
+                        break
+                    lines = [ln for ln in f.read_text(encoding="utf-8").splitlines() if ln.strip()]
+                    if not lines:
+                        f.unlink(missing_ok=True)
+                        continue
+                    flows = [json.loads(ln) for ln in lines]
+                    b = _default_ingest_bundle()
+                    try:
+                        _ingest_records_sync(b, flows)
+                    except ValueError as exc:
+                        _capture_status["last_error"] = (
+                            f"Model '{b.id}' cannot classify captured NF-v2 shop flows ({exc}). "
+                            "Train/copy an nf_cse_cic_ids2018 bundle into ids_dashboard/models/."
+                        )
+                        break
+                    _capture_status["last_error"] = None
+                    _capture_status["last_ingest_ts"] = time.time()
+                    _capture_status["files_ingested"] += 1
+                    f.unlink(missing_ok=True)
+        except Exception as exc:  # noqa: BLE001
+            _capture_status["last_error"] = str(exc)
+        _watcher_stop.wait(1.0)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    watch = os.environ.get("IDS_WATCH_CAPTURES", "1") != "0" and not os.environ.get("PYTEST_CURRENT_TEST")
+    t = None
+    if watch:
+        _watcher_stop.clear()
+        t = threading.Thread(target=_capture_watcher_loop, daemon=True, name="capture-watcher")
+        t.start()
+    try:
+        yield
+    finally:
+        _watcher_stop.set()
+        if t is not None:
+            t.join(timeout=2.0)
+
+
+app = FastAPI(title="IDS-MTran Dashboard API", lifespan=lifespan)
 
 
 def _default_ingest_bundle():
@@ -244,56 +368,18 @@ class IngestRequest(BaseModel):
 
 @app.post("/api/ingest")
 async def ingest_flows(body: IngestRequest):
-    global _ingest_seq
     if not body.flows:
         raise HTTPException(400, "flows list must not be empty")
     if len(body.flows) > 10000:
         raise HTTPException(400, "maximum 10,000 flows per ingest batch")
     b = bundle_or_404(body.model) if body.model else _default_ingest_bundle()
-    df = pd.DataFrame(body.flows)
-    if not b.mock:
-        missing = [c for c in b.required_columns if c not in df.columns]
-        if missing:
-            raise HTTPException(400, f"missing {len(missing)} required flow field(s), e.g. {missing[:10]}")
-    labels, conf = await run_in_threadpool(b.predict, df)
-    now = time.time()
-    counts: dict[str, int] = {}
-    stored: list[dict] = []
-    with _ingest_lock:
-        for i, row in enumerate(body.flows):
-            pred = labels[i]
-            cval = float(conf[i])
-            counts[pred] = counts.get(pred, 0) + 1
-            _ingest_seq += 1
-            ev = {
-                "seq": _ingest_seq,
-                "ts": _pick_ts(row, now),
-                "model": b.id,
-                "mock": bool(b.mock),
-                "src_ip": _pick_str(row, ("IPV4_SRC_ADDR", "Source IP", "src_ip"), "unknown"),
-                "dst_ip": _pick_str(row, ("IPV4_DST_ADDR", "Destination IP", "dst_ip"), ""),
-                "src_port": row.get("L4_SRC_PORT", row.get("Source Port", row.get("src_port"))),
-                "dst_port": row.get("L4_DST_PORT", row.get("Destination Port", row.get("dst_port"))),
-                "protocol": row.get("PROTOCOL", row.get("Protocol", row.get("protocol"))),
-                "pred": pred,
-                "conf": cval,
-                "attack": not is_benign(pred),
-                "preview": preview(df.iloc[i]),
-            }
-            _ingest_events.append(ev)
-            stored.append(ev)
-        total_stored = len(_ingest_events)
-    n_att = sum(v for k, v in counts.items() if not is_benign(k))
-    return {
-        "model": b.id,
-        "mock": bool(b.mock),
-        "n": len(stored),
-        "counts": counts,
-        "attacks": n_att,
-        "attack_rate": n_att / max(len(stored), 1),
-        "stored_total": total_stored,
-        "detections": stored[-100:],
-    }
+    try:
+        res = await run_in_threadpool(_ingest_records_sync, b, body.flows)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    _capture_status["last_error"] = None
+    _capture_status["last_ingest_ts"] = time.time()
+    return res
 
 
 @app.get("/api/ingest/recent")
@@ -386,6 +472,22 @@ def list_incidents(window_sec: float = 60.0, min_flows: int = 1):
         total_seen = _ingest_seq
     incidents = [inc for inc in _group_incidents(items, window_sec) if inc["count"] >= min_flows]
     n_attack = sum(1 for e in items if e["attack"])
+    by_type: dict[str, int] = {}
+    for e in items:
+        if e["attack"]:
+            by_type[e["pred"]] = by_type.get(e["pred"], 0) + 1
+    top_attack = max(by_type.items(), key=lambda kv: kv[1])[0] if by_type else None
+    avg_conf = float(sum(e["conf"] for e in items) / len(items)) if items else None
+
+    # 10-second buckets across recent ingested flows for the timeline chart.
+    buckets: dict[int, dict[str, int]] = {}
+    for e in items[-2000:]:
+        b_ts = int(e["ts"] // 5) * 5
+        slot = buckets.setdefault(b_ts, {"normal": 0, "attack": 0})
+        slot["attack" if e["attack"] else "normal"] += 1
+    timeline = [{"ts": k, **buckets[k]} for k in sorted(buckets)[-30:]]
+
+    b = _default_ingest_bundle()
     return {
         "window_sec": window_sec,
         "total_seen": total_seen,
@@ -393,9 +495,156 @@ def list_incidents(window_sec: float = 60.0, min_flows: int = 1):
         "attack_flows": n_attack,
         "normal_flows": len(items) - n_attack,
         "incident_count": len(incidents),
+        "avg_confidence": avg_conf,
+        "top_attack": top_attack,
+        "by_type": by_type,
+        "timeline": timeline,
+        "ingest_model": {
+            "id": b.id,
+            "dataset": b.dataset,
+            "task": b.task,
+            "mock": bool(b.mock),
+            "classes": b.classes,
+            "attack_classes": [c for c in b.classes if not is_benign(c)],
+        },
+        "last_error": _capture_status["last_error"],
         "incidents": incidents,
-        "recent_flows": list(reversed(items[-25:])),
+        "recent_flows": list(reversed(items[-30:])),
     }
+
+
+def _probe_shop() -> dict:
+    online = False
+    products = []
+    # Probe the internal-only badminton_shop container via docker exec (no host port needed).
+    try:
+        proc = subprocess.run(
+            [
+                "docker",
+                "exec",
+                "badminton_shop",
+                "python",
+                "-c",
+                "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/api/products', timeout=1).read().decode())",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=2.5,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            products = json.loads(proc.stdout.strip()).get("products", [])
+            online = True
+    except (subprocess.SubprocessError, OSError, ValueError):
+        online = False
+
+    if not online:
+        try:
+            with urllib.request.urlopen(f"{SHOP_LOCAL_URL}/api/products", timeout=0.6) as r:
+                if r.status == 200:
+                    products = json.loads(r.read().decode("utf-8")).get("products", [])
+                    online = True
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            online = False
+
+    return {
+        "online": online,
+        "url": None,
+        "target_ip": "172.28.0.10",
+        "port": 8080,
+        "subnet": "172.28.0.0/24",
+        "products": products,
+    }
+
+
+@app.get("/api/lab/status")
+async def lab_status():
+    shop = await run_in_threadpool(_probe_shop)
+    pending = 0
+    if CAPTURED_FLOWS_DIR.exists():
+        pending = sum(1 for f in CAPTURED_FLOWS_DIR.glob("*.jsonl") if not f.name.startswith("."))
+    b = _default_ingest_bundle()
+    with _lab_action_lock:
+        act = dict(_lab_action_state)
+    return {
+        "shop": shop,
+        "capture": {
+            "dir": str(CAPTURED_FLOWS_DIR),
+            "pending_files": pending,
+            "files_ingested": _capture_status["files_ingested"],
+            "last_ingest_ts": _capture_status["last_ingest_ts"],
+            "last_error": _capture_status["last_error"],
+        },
+        "attacker": act,
+        "ingest_model": {
+            "id": b.id,
+            "dataset": b.dataset,
+            "mock": bool(b.mock),
+            "attack_classes": [c for c in b.classes if not is_benign(c)],
+        },
+    }
+
+
+class LabActionRequest(BaseModel):
+    action: str
+
+
+def _run_lab_action_worker(action: str):
+    cmd = [
+        "docker",
+        "compose",
+        "--profile",
+        "attack",
+        "run",
+        "--rm",
+        "attacker",
+        "--mode",
+        action,
+        "--target",
+        "172.28.0.10",
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(SHOP_DIR),
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        out = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
+        rc = proc.returncode
+    except Exception as exc:  # noqa: BLE001
+        out = str(exc)
+        rc = -1
+    with _lab_action_lock:
+        _lab_action_state["running"] = False
+        _lab_action_state["finished_at"] = time.time()
+        _lab_action_state["last_rc"] = rc
+        _lab_action_state["last_output"] = out.strip()[-1200:]
+
+
+@app.post("/api/lab/action")
+def trigger_lab_action(body: LabActionRequest):
+    if body.action not in ALLOWED_LAB_ACTIONS:
+        raise HTTPException(400, f"action must be one of {sorted(ALLOWED_LAB_ACTIONS)}")
+    with _lab_action_lock:
+        if _lab_action_state["running"]:
+            raise HTTPException(409, f"lab action '{_lab_action_state['action']}' is already running")
+        _lab_action_state.update(
+            {
+                "running": True,
+                "action": body.action,
+                "target": "172.28.0.10",
+                "started_at": time.time(),
+                "finished_at": None,
+                "last_rc": None,
+                "last_output": "",
+            }
+        )
+    t = threading.Thread(target=_run_lab_action_worker, args=(body.action,), daemon=True)
+    t.start()
+    return {"ok": True, "action": body.action, "target": "172.28.0.10"}
 
 
 app.mount("/", StaticFiles(directory=FRONTEND, html=True), name="frontend")
