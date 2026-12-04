@@ -139,9 +139,9 @@ docker compose --profile attack down
 
 ---
 
-## 4. Quick Start — Public Cloud Deployment (Dashboard Only, No Attack Lab)
+## 4. Quick Start — Public Cloud Deployment (Render) & Remote Lab Streaming
 
-For public presentations (e.g. **Render**), run the dashboard in **`IDS_PUBLIC_DEMO=1`** mode. This disables `POST /api/lab/action` (`403 Forbidden`), disables the local `badminton_shop` watcher/probing, and lands on **Live Demo (Replay)** so all 34 models, CSV analysis, and training results are safe to share publicly.
+For public presentations (e.g. **Render**), run the dashboard in **`IDS_PUBLIC_DEMO=1`** mode. This disables `POST /api/lab/action` (`403 Forbidden`) and local `docker exec` probing so the vulnerable shop and attack tools stay strictly inside your local Docker network, while keeping **Shop Lab & Incidents** (`POST /api/ingest`), **Live Demo (Replay)**, **Analyze CSV**, and **Model Results** available on the public URL.
 
 ### Deploy on Render (Free Web Service, Python 3)
 1. In Render Dashboard: **New + → Web Service** → connect `niteshredddy/intrusion-detection`.
@@ -158,8 +158,28 @@ For public presentations (e.g. **Render**), run the dashboard in **`IDS_PUBLIC_D
      uvicorn backend.app:app --host 0.0.0.0 --port $PORT
      ```
    - **Compute**: `Free` (`$0 / month`, `512 MB RAM`)
-   - **Environment Variables**: `IDS_PUBLIC_DEMO=1`, `IDS_WATCH_CAPTURES=0`
+   - **Environment Variables**: `IDS_PUBLIC_DEMO=1`, `IDS_WATCH_CAPTURES=0` *(optional: `IDS_INGEST_TOKEN=<secret>` to protect `/api/ingest`)*
    - **Advanced → Health Check Path**: `/api/health`
+
+### Stream Live Local Docker Lab Attacks to Your Render URL
+Once your Render service is live (for example `https://intrusion-detection-1n8s.onrender.com`), you can launch traffic inside your isolated local Docker lab and stream the real captured NF-v2 flows to the public **Shop Lab & Incidents** tab:
+
+**Terminal 1 — Flow forwarder (Windows PowerShell, from repo root):**
+```powershell
+cd "C:\Users\nites\OneDrive\Desktop\intrusion detection"
+.\ids_dashboard\.venv\Scripts\python.exe flow_capture\forward_flows.py --dir badminton_shop\captured_flows --url https://intrusion-detection-1n8s.onrender.com/api/ingest
+```
+*(Linux/macOS: `python flow_capture/forward_flows.py --dir badminton_shop/captured_flows --url https://<your-render-app>.onrender.com/api/ingest`; pass `--token <secret>` if `IDS_INGEST_TOKEN` is set.)*
+
+**Terminal 2 — Trigger benign traffic & isolated attacks (Windows PowerShell):**
+```powershell
+cd "C:\Users\nites\OneDrive\Desktop\intrusion detection\badminton_shop"
+docker compose up -d
+docker compose --profile attack run --rm attacker --mode benign --target 172.28.0.10 --rounds 10
+docker compose --profile attack run --rm attacker --mode bruteforce --target 172.28.0.10
+docker compose --profile attack run --rm attacker --mode slowloris --target 172.28.0.10 --duration 12
+```
+Open **`https://intrusion-detection-1n8s.onrender.com/`** → **Shop Lab & Incidents** tab and wait ~5–10 seconds for the live charts, attack-type chips, incident cards, and captured flows to appear.
 
 See [ids_dashboard/DEPLOY.md](ids_dashboard/DEPLOY.md) for Docker / Hugging Face Spaces / Railway options.
 
