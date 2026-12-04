@@ -380,8 +380,15 @@ class IngestRequest(BaseModel):
     flows: list[dict]
 
 
+def _check_ingest_token(request: Request):
+    token = os.environ.get("IDS_INGEST_TOKEN", "").strip()
+    if token and request.headers.get("x-ingest-token", "") != token:
+        raise HTTPException(401, "invalid or missing X-Ingest-Token")
+
+
 @app.post("/api/ingest")
-async def ingest_flows(body: IngestRequest):
+async def ingest_flows(body: IngestRequest, request: Request):
+    _check_ingest_token(request)
     if not body.flows:
         raise HTTPException(400, "flows list must not be empty")
     if len(body.flows) > 10000:
@@ -413,7 +420,8 @@ def ingest_recent(limit: int = 100):
 
 
 @app.post("/api/ingest/clear")
-def ingest_clear():
+def ingest_clear(request: Request):
+    _check_ingest_token(request)
     global _ingest_seq
     with _ingest_lock:
         _ingest_events.clear()

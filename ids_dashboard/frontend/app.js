@@ -32,12 +32,7 @@ async function init() {
   try {
     const [mRes, hRes] = await Promise.all([fetch('/api/models'), fetch('/api/health')]);
     models = await mRes.json();
-    const health = await hRes.json();
-    if (health.public_demo) {
-      // In cloud/public deployments, switch landing view to Live Demo Replay (lab stays local-only).
-      $$('.tab').forEach(x => x.classList.toggle('active', x.dataset.tab === 'live'));
-      $$('.tabpane').forEach(p => p.classList.toggle('hidden', p.id !== 'tab-live'));
-    }
+    await hRes.json();
   }
   catch (e) { showMsg('#liveMsg', 'Cannot reach the API. Start it with: uvicorn backend.app:app --port 8000'); return; }
   const sel = $('#modelSel');
@@ -261,13 +256,15 @@ async function loadLabStatus() {
     const d = await r.json();
     const pill = $('#shopPill'), link = $('#shopLink'), btn = $('#shopBrowseBtn');
     if (d.public_demo) {
-      pill.className = 'pill';
-      pill.textContent = '☁ Public Cloud Mode (Lab Local-Only)';
+      pill.className = 'pill ok';
+      pill.textContent = '☁ Cloud Dashboard (Remote Lab Ingest Ready)';
       link.classList.add('hidden'); btn.classList.add('hidden');
-      $('#pipeShopTitle').textContent = '🏸 ShuttleCourt Shop (Local Docker Only)';
-      $('#shopCatalog').innerHTML = '<span class="muted">The isolated Docker shop &amp; attack tools are disabled in public cloud deployments for safety. Use <b>Live Demo (Replay)</b>, <b>Analyze CSV</b>, and <b>Model Results</b>.</span>';
+      $('#pipeShopTitle').textContent = '🏸 Local Docker Shop -> Cloud Ingest';
+      $('#pipeCapSub').textContent = 'forward_flows.py -> /api/ingest';
+      $('#shopCatalog').innerHTML = '<span class="muted">The vulnerable shop &amp; attack tools run strictly inside your local Docker lab (<code>172.28.0.0/24</code>). Forward live captured flows here using <code>flow_capture/forward_flows.py --url &lt;render-url&gt;/api/ingest</code>.</span>';
       $$('.lab-act').forEach(b => b.disabled = true);
-      $('#labActStatus').textContent = 'Disabled in public cloud mode (IDS_PUBLIC_DEMO=1).';
+      $('#btnIncClear').disabled = true;
+      $('#labActStatus').textContent = 'Trigger attacks locally in Docker; detections stream here via POST /api/ingest.';
       return;
     }
     if (d.shop.online) {

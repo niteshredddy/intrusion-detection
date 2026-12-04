@@ -226,5 +226,20 @@ def test_public_demo_mode_blocks_lab_actions(client: TestClient, monkeypatch):
     assert res.status_code == 403
 
 
+def test_ingest_token_protection(client: TestClient, mock_model_id: str, monkeypatch):
+    monkeypatch.setenv("IDS_INGEST_TOKEN", "secret-demo-token")
+    r_unauth = client.post("/api/ingest", json={"model": mock_model_id, "flows": [{"protocol_type": "tcp"}]})
+    assert r_unauth.status_code == 401
+    r_auth = client.post(
+        "/api/ingest",
+        headers={"X-Ingest-Token": "secret-demo-token"},
+        json={"model": mock_model_id, "flows": [{"protocol_type": "tcp", "service": "http", "src_bytes": 10, "dst_bytes": 20, "count": 1}]},
+    )
+    assert r_auth.status_code == 200
+    assert client.post("/api/ingest/clear").status_code == 401
+    assert client.post("/api/ingest/clear", headers={"X-Ingest-Token": "secret-demo-token"}).status_code == 200
+
+
+
 
 
