@@ -164,6 +164,7 @@ def _default_ingest_bundle():
             b.mock,
             b.dataset != "nf_cse_cic_ids2018",
             not b.dataset.startswith("nf_"),
+            b.task != "multi",
             b.model_name != "mtran",
             b.id,
         )
