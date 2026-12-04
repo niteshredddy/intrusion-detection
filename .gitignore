@@ -6,12 +6,10 @@ __pycache__/
 venv/
 .pytest_cache/
 
-# Datasets & large artifacts
+# Datasets & large training artifacts
 data/
 ids_mtran_project/data/
-ids_dashboard/models/*/
-!ids_dashboard/models/.gitkeep
-ids_dashboard/demo_data/*.csv
+ids_mtran_project/runs_timing/
 *.pcap
 *.pcapng
 *.zip

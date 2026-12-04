@@ -1,0 +1,105 @@
+{
+  "args": {
+    "dataset": "unsw_nb15",
+    "task": "binary",
+    "model": "lstm",
+    "root": "/content/data",
+    "out": "/content/drive/MyDrive/ids_mtran_runs",
+    "split": "paper",
+    "holdout": null,
+    "cap_per_class": 20000,
+    "drop_ports": false,
+    "outlier": "clip",
+    "epochs": 50,
+    "batch": 512,
+    "lr": 0.001,
+    "beta1": 0.99,
+    "beta2": 0.9999,
+    "patience": 10,
+    "loss": "focal",
+    "gamma": 2.0,
+    "alpha_power": 0.5,
+    "channels": 32,
+    "d_model": 64,
+    "heads": 4,
+    "ff_dim": 128,
+    "layers": 2,
+    "dropout": 0.1,
+    "seed": 42,
+    "cpu": false,
+    "no_amp": false
+  },
+  "result": {
+    "tag": "unsw_nb15__binary__lstm__paper",
+    "dataset": "unsw_nb15",
+    "task": "binary",
+    "model": "lstm",
+    "split": "paper",
+    "holdout": null,
+    "n_train": 126244,
+    "n_test": 35069,
+    "n_classes": 2,
+    "side": 16,
+    "params": 207106,
+    "fps": 2790.865385987952,
+    "epochs_run": 34,
+    "minutes": 1.6648107091585795,
+    "accuracy": 0.9406313268128547,
+    "precision": 0.9443605955537426,
+    "recall": 0.9699191419833256,
+    "f1": 0.956969246031746,
+    "weighted_f1": 0.940146161058722
+  },
+  "metrics": {
+    "accuracy": 0.9406313268128547,
+    "precision": 0.9443605955537426,
+    "recall": 0.9699191419833256,
+    "f1": 0.956969246031746,
+    "weighted_precision": 0.9404030619268766,
+    "weighted_recall": 0.9406313268128547,
+    "weighted_f1": 0.940146161058722,
+    "per_class": {
+      "Normal": {
+        "precision": 0.9319689217358348,
+        "recall": 0.8782142857142857,
+        "f1-score": 0.9042934632711226,
+        "support": 11200.0,
+        "accuracy_ovr": 0.9406313268128547
+      },
+      "Attack": {
+        "precision": 0.9443605955537426,
+        "recall": 0.9699191419833256,
+        "f1-score": 0.956969246031746,
+        "support": 23869.0,
+        "accuracy_ovr": 0.9406313268128547
+      },
+      "accuracy": 0.9406313268128547,
+      "macro avg": {
+        "precision": 0.9381647586447888,
+        "recall": 0.9240667138488057,
+        "f1-score": 0.9306313546514343,
+        "support": 35069.0
+      },
+      "weighted avg": {
+        "precision": 0.9404030619268766,
+        "recall": 0.9406313268128547,
+        "f1-score": 0.940146161058722,
+        "support": 35069.0
+      }
+    },
+    "confusion_matrix": [
+      [
+        9836,
+        1364
+      ],
+      [
+        718,
+        23151
+      ]
+    ]
+  },
+  "classes": [
+    "Normal",
+    "Attack"
+  ]
+}

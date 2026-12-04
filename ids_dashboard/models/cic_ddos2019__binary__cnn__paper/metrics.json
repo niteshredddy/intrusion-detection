@@ -1,0 +1,105 @@
+{
+  "args": {
+    "dataset": "cic_ddos2019",
+    "task": "binary",
+    "model": "cnn",
+    "root": "/content/data",
+    "out": "/content/drive/MyDrive/ids_mtran_runs",
+    "split": "paper",
+    "holdout": null,
+    "cap_per_class": 20000,
+    "drop_ports": false,
+    "outlier": "clip",
+    "epochs": 50,
+    "batch": 512,
+    "lr": 0.001,
+    "beta1": 0.99,
+    "beta2": 0.9999,
+    "patience": 10,
+    "loss": "focal",
+    "gamma": 2.0,
+    "alpha_power": 0.5,
+    "channels": 32,
+    "d_model": 64,
+    "heads": 4,
+    "ff_dim": 128,
+    "layers": 2,
+    "dropout": 0.1,
+    "seed": 42,
+    "cpu": false,
+    "no_amp": false
+  },
+  "result": {
+    "tag": "cic_ddos2019__binary__cnn__paper",
+    "dataset": "cic_ddos2019",
+    "task": "binary",
+    "model": "cnn",
+    "split": "paper",
+    "holdout": null,
+    "n_train": 187515,
+    "n_test": 52088,
+    "n_classes": 2,
+    "side": 16,
+    "params": 93154,
+    "fps": 2009.4979523603665,
+    "epochs_run": 25,
+    "minutes": 26.55963019927343,
+    "accuracy": 0.9999424051604976,
+    "precision": 0.9999792043587664,
+    "recall": 0.9999584095824322,
+    "f1": 0.9999688068624902,
+    "weighted_f1": 0.9999424084602979
+  },
+  "metrics": {
+    "accuracy": 0.9999424051604976,
+    "precision": 0.9999792043587664,
+    "recall": 0.9999584095824322,
+    "f1": 0.9999688068624902,
+    "weighted_precision": 0.9999424143579978,
+    "weighted_recall": 0.9999424051604976,
+    "weighted_f1": 0.9999424084602979,
+    "per_class": {
+      "Normal": {
+        "precision": 0.9995001249687578,
+        "recall": 0.99975,
+        "f1-score": 0.9996250468691413,
+        "support": 4000.0,
+        "accuracy_ovr": 0.9999424051604976
+      },
+      "Attack": {
+        "precision": 0.9999792043587664,
+        "recall": 0.9999584095824322,
+        "f1-score": 0.9999688068624902,
+        "support": 48088.0,
+        "accuracy_ovr": 0.9999424051604976
+      },
+      "accuracy": 0.9999424051604976,
+      "macro avg": {
+        "precision": 0.9997396646637622,
+        "recall": 0.9998542047912161,
+        "f1-score": 0.9997969268658158,
+        "support": 52088.0
+      },
+      "weighted avg": {
+        "precision": 0.9999424143579978,
+        "recall": 0.9999424051604976,
+        "f1-score": 0.9999424084602979,
+        "support": 52088.0
+      }
+    },
+    "confusion_matrix": [
+      [
+        3999,
+        1
+      ],
+      [
+        2,
+        48086
+      ]
+    ]
+  },
+  "classes": [
+    "Normal",
+    "Attack"
+  ]
+}
